@@ -580,7 +580,22 @@ input[type=text]{width:180px}`;
     g.stroke();
   }
 
+  // After the extension is reloaded or updated, this copy keeps running in an already-open tab but can no
+  // longer reach the extension (chrome.runtime.id becomes undefined). Remove it so a stale panel never lingers.
+  function orphaned() {
+    try {
+      return !(chrome.runtime && chrome.runtime.id);
+    } catch {
+      return true;
+    }
+  }
+
   function loop() {
+    if (orphaned() && typeof chrome.runtime !== 'undefined') {
+      clearInterval(timer);
+      if (host) host.remove();
+      return;
+    }
     const now = Date.now();
     sampleBasis(now);
     if (btDirty) {
@@ -620,5 +635,5 @@ input[type=text]{width:180px}`;
     if (document.body) start();
     else document.addEventListener('DOMContentLoaded', start, { once: true });
   });
-  setInterval(loop, 250);
+  const timer = setInterval(loop, 250);
 })();
