@@ -34,14 +34,6 @@ near(E.netReturn('S', 100, 98, 0), 0.02);
 
 // Signals.
 {
-  const bars = [bar(1, 1, 1, 2), bar(2, 2, 2, 3), bar(3, 3, 3, 4)]; // three green
-  const ind = E.indicators(bars);
-  assert.strictEqual(E.signal('follow', bars, ind, 2), 'L');
-  assert.strictEqual(E.signal('fade', bars, ind, 2), 'S');
-  assert.strictEqual(E.signal('streak3', bars, ind, 2), 'S');
-  assert.strictEqual(E.signal('streak3', bars, ind, 1), null);
-}
-{
   // Breakout: close above the previous 20 highs.
   const bars = [];
   for (let i = 0; i < 20; i++) bars.push(bar(100, 101, 99, 100));

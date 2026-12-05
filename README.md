@@ -1,6 +1,6 @@
 # TV Chart Reader
 
-A browser extension (Brave, Chrome, Edge) for trading **crypto perpetual futures** with TradingView. It floats a small panel over your TradingView chart. The panel reads the chart's own bars, gives a **LONG** or **SHORT** signal with a stop and a target, and backtests eleven setups, including four Smart Money Concepts (SMC) setups, on the chart's history with your stop, target and fees. It tells you honestly whether any setup makes money after fees. **You trade yourself at your exchange**; log each position with **+ LONG** or **+ SHORT**, and the panel tracks your P/L.
+A browser extension (Brave, Chrome, Edge) for trading **crypto perpetual futures** with TradingView. It floats a small panel over your TradingView chart. The panel reads the chart's own bars, gives a **LONG** or **SHORT** signal with a stop and a target, and backtests eight setups, including four Smart Money Concepts (SMC) setups, on the chart's history with your stop, target and fees. It tells you honestly whether any setup makes money after fees. **You trade yourself at your exchange**; log each position with **+ LONG** or **+ SHORT**, and the panel tracks your P/L.
 
 It grew out of the Android app [eo-chart-reader](https://github.com/ruselportes/eo-chart-reader) and keeps its honest approach. It needs no Pine Script, so Pine's limits don't apply.
 
@@ -36,9 +36,6 @@ Each setup decides at the close of a finished bar. Settings are fixed on purpose
 
 | Setup | LONG when | SHORT when |
 |---|---|---|
-| Follow last | the bar closed up | the bar closed down |
-| Fade last | the bar closed down | the bar closed up |
-| Fade 3-streak | three down bars in a row | three up bars in a row |
 | EMA 9/21 cross | EMA 9 crosses above EMA 21 | EMA 9 crosses below EMA 21 |
 | 20-bar breakout | close above the highest high of the previous 20 bars | close below the lowest low of the previous 20 bars |
 | Volume breakout | a 20-bar breakout up, on volume above 1.5× the previous 20 bars' average | a 20-bar breakout down, on volume above 1.5× the previous 20 bars' average |
@@ -65,8 +62,8 @@ SMC definitions, kept strict so they can be tested without hindsight:
   - **Fees.** The taker fee is paid on entry and exit.
 - **Verdicts.**
   - Under 30 trades, a setup shows *too few trades*.
-  - *Beating fees so far* needs the average net return to be above zero with p below 0.05 / 11. That bar is corrected for testing eleven setups at once.
-- **TAKE or SKIP.** The signal shows TAKE only when the setup's whole 95% range for the average net return is above zero. The range is wider for *Best setup*, because picking the best of eleven needs a wider one. Otherwise the panel says SKIP, with the reason.
+  - *Beating fees so far* needs the average net return to be above zero with p below 0.05 / 8. That bar is corrected for testing eight setups at once.
+- **TAKE or SKIP.** The signal shows TAKE only when the setup's whole 95% range for the average net return is above zero. The range is wider for *Best setup*, because picking the best of eight needs a wider one. Otherwise the panel says SKIP, with the reason.
 - **Break-even win rate.** With a % stop and target, the panel shows the win rate needed to break even after fees. For example, a 0.3% stop, 0.6% target and 0.05% fee need 44.4%.
 
 ## Limits

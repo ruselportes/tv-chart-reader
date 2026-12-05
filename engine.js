@@ -4,9 +4,6 @@
   'use strict';
 
   const SETUPS = [
-    { id: 'follow', label: 'Follow last' },
-    { id: 'fade', label: 'Fade last' },
-    { id: 'streak3', label: 'Fade 3-streak' },
     { id: 'ema', label: 'EMA 9/21 cross' },
     { id: 'breakout', label: '20-bar breakout' },
     { id: 'volbreak', label: 'Volume breakout' },
@@ -136,20 +133,11 @@
     return { ema9: ema(closes, 9), ema21: ema(closes, 21), rsi14: rsi(closes, 14), smc: smc(bars) };
   }
 
-  const color = (b) => (b.c > b.o ? 'G' : b.c < b.o ? 'R' : null);
-
   /** 'L' (long) / 'S' (short) for an entry at the close of bar i, or null. Uses bars up to i only. */
   function signal(id, bars, ind, i) {
     const b = bars[i];
     if (!b) return null;
-    const c = color(b);
     switch (id) {
-      case 'follow': return c === 'G' ? 'L' : c === 'R' ? 'S' : null;
-      case 'fade': return c === 'G' ? 'S' : c === 'R' ? 'L' : null;
-      case 'streak3': {
-        if (i < 2 || !c) return null;
-        return color(bars[i - 1]) === c && color(bars[i - 2]) === c ? (c === 'G' ? 'S' : 'L') : null;
-      }
       case 'ema': {
         const f0 = ind.ema9[i - 1], s0 = ind.ema21[i - 1], f1 = ind.ema9[i], s1 = ind.ema21[i];
         if (f0 == null || s0 == null) return null;

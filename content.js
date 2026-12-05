@@ -514,6 +514,7 @@ canvas{display:block;width:100%;height:90px;background:#131722;border-radius:4px
 
   store.get(['settings', 'trades', 'view'], (got) => {
     settings = { ...DEFAULTS, ...(got.settings || {}) };
+    if (settings.rule !== 'best' && !E.SETUPS.some((s) => s.id === settings.rule)) settings.rule = 'best'; // removed setup
     trades = Array.isArray(got.trades) ? got.trades.filter((t) => t && t.side) : [];
     view = { ...view, ...(got.view || {}) };
     btDirty = true;
