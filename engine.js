@@ -11,6 +11,10 @@
     { id: 'breakout', label: '20-bar breakout' },
     { id: 'volbreak', label: 'Volume breakout' },
     { id: 'rsi', label: 'RSI 14 reversal' },
+    { id: 'smc_bos', label: 'SMC BOS' },
+    { id: 'smc_choch', label: 'SMC CHoCH' },
+    { id: 'smc_fvg', label: 'SMC FVG retest' },
+    { id: 'smc_sweep', label: 'SMC liquidity sweep' },
   ];
   const MIN_TRADES = 30;
   // All setups are tested at once, so "beating fees" needs p below 0.05 / (number of setups).
@@ -50,9 +54,86 @@
     return out;
   }
 
+  const SWING = 3;    // a swing high/low needs 3 lower highs (higher lows) on each side; confirmed 3 bars later
+  const FVG_LIFE = 30; // a fair value gap not revisited within 30 bars is dropped
+
+  /**
+   * Smart Money Concepts, in one forward pass that only uses bars up to each index (no look-ahead):
+   *  - swing highs/lows: fractal pivots, known only once SWING bars have formed after them;
+   *  - BOS: a close beyond the last swing in the direction of the current structure (continuation);
+   *  - CHoCH: a close beyond the last swing against the current structure (reversal);
+   *  - liquidity sweep: a wick beyond the last swing that closes back inside it;
+   *  - FVG retest: price comes back into the last fair value gap (3-bar imbalance) and closes on its far side.
+   * Each swing level is used once (by a break or a sweep). Returns arrays of 'L' / 'S' / null.
+   */
+  function smc(bars) {
+    const n = bars.length;
+    const bos = new Array(n).fill(null), choch = new Array(n).fill(null);
+    const sweep = new Array(n).fill(null), fvg = new Array(n).fill(null);
+    let hi = null, lo = null; // { price, used }
+    let trend = 0;            // 1 = bullish structure, -1 = bearish, 0 = unknown
+    let bullGap = null, bearGap = null; // { top, bottom, born }
+    for (let i = 0; i < n; i++) {
+      const b = bars[i];
+      // Swing confirmed now: the pivot SWING bars back.
+      const p = i - SWING;
+      if (p >= SWING) {
+        let isHi = true, isLo = true;
+        for (let k = p - SWING; k <= p + SWING; k++) {
+          if (k === p) continue;
+          if (k < p ? bars[k].h >= bars[p].h : bars[k].h > bars[p].h) isHi = false;
+          if (k < p ? bars[k].l <= bars[p].l : bars[k].l < bars[p].l) isLo = false;
+        }
+        if (isHi) hi = { price: bars[p].h, used: false };
+        if (isLo) lo = { price: bars[p].l, used: false };
+      }
+      // Fair value gap retest (gaps from earlier bars only).
+      if (bullGap && i - bullGap.born > FVG_LIFE) bullGap = null;
+      if (bearGap && i - bearGap.born > FVG_LIFE) bearGap = null;
+      if (bullGap && b.l <= bullGap.top) {
+        if (b.c >= bullGap.bottom) fvg[i] = 'L';
+        bullGap = null; // revisited: used, or filled through
+      }
+      if (bearGap && b.h >= bearGap.bottom) {
+        if (b.c <= bearGap.top) fvg[i] = fvg[i] ? null : 'S'; // both at once: no signal
+        bearGap = null;
+      }
+      if (i >= 2) {
+        if (b.l > bars[i - 2].h) bullGap = { top: b.l, bottom: bars[i - 2].h, born: i };
+        if (b.h < bars[i - 2].l) bearGap = { top: bars[i - 2].l, bottom: b.h, born: i };
+      }
+      // Structure breaks and sweeps of the last swing levels.
+      if (hi && !hi.used && lo && !lo.used && b.h > hi.price && b.l < lo.price) {
+        hi.used = lo.used = true; // one bar took out both sides: no structure signal from it
+        continue;
+      }
+      if (hi && !hi.used) {
+        if (b.c > hi.price) {
+          hi.used = true;
+          if (trend < 0) choch[i] = 'L'; else bos[i] = 'L';
+          trend = 1;
+        } else if (b.h > hi.price) {
+          hi.used = true;
+          sweep[i] = 'S';
+        }
+      }
+      if (lo && !lo.used) {
+        if (b.c < lo.price) {
+          lo.used = true;
+          if (trend > 0) choch[i] = 'S'; else bos[i] = 'S';
+          trend = -1;
+        } else if (b.l < lo.price) {
+          lo.used = true;
+          sweep[i] = sweep[i] ? null : 'L'; // swept both sides in one bar: no signal
+        }
+      }
+    }
+    return { bos, choch, sweep, fvg };
+  }
+
   function indicators(bars) {
     const closes = bars.map((b) => b.c);
-    return { ema9: ema(closes, 9), ema21: ema(closes, 21), rsi14: rsi(closes, 14) };
+    return { ema9: ema(closes, 9), ema21: ema(closes, 21), rsi14: rsi(closes, 14), smc: smc(bars) };
   }
 
   const color = (b) => (b.c > b.o ? 'G' : b.c < b.o ? 'R' : null);
@@ -96,6 +177,10 @@
         if (!(b.v > VOL_MULT * (vol / n))) return null;
         return b.c > hh ? 'L' : b.c < ll ? 'S' : null;
       }
+      case 'smc_bos': return ind.smc.bos[i];
+      case 'smc_choch': return ind.smc.choch[i];
+      case 'smc_fvg': return ind.smc.fvg[i];
+      case 'smc_sweep': return ind.smc.sweep[i];
       case 'rsi': {
         const r0 = ind.rsi14[i - 1], r1 = ind.rsi14[i];
         if (r0 == null) return null;
@@ -341,7 +426,7 @@
   }
 
   const api = {
-    SETUPS, MIN_TRADES, ALPHA, Z_BEST, zFor, ema, rsi, indicators, signal, levels, netReturn, simulate, backtest, stats, range,
+    SETUPS, MIN_TRADES, ALPHA, Z_BEST, zFor, ema, smc, rsi, indicators, signal, levels, netReturn, simulate, backtest, stats, range,
     verdict, bestSignal, breakEvenWinRate, tradePnl, closeTrade, summarize, VERDICT_TEXT, equityCurve, groupBy,
     followKey, resSeconds, upperTail, PriceLog,
   };

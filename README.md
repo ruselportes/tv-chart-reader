@@ -1,6 +1,6 @@
 # TV Chart Reader
 
-A browser extension (Brave, Chrome, Edge) for trading **crypto perpetual futures** with TradingView. It floats a small panel over your TradingView chart. The panel reads the chart's own bars, gives a **LONG** or **SHORT** signal with a stop and a target, and backtests seven setups on the chart's history with your stop, target and fees. It tells you honestly whether any setup makes money after fees. **You trade yourself at your exchange**; log each position with **+ LONG** or **+ SHORT**, and the panel tracks your P/L.
+A browser extension (Brave, Chrome, Edge) for trading **crypto perpetual futures** with TradingView. It floats a small panel over your TradingView chart. The panel reads the chart's own bars, gives a **LONG** or **SHORT** signal with a stop and a target, and backtests eleven setups, including four Smart Money Concepts (SMC) setups, on the chart's history with your stop, target and fees. It tells you honestly whether any setup makes money after fees. **You trade yourself at your exchange**; log each position with **+ LONG** or **+ SHORT**, and the panel tracks your P/L.
 
 It grew out of the Android app [eo-chart-reader](https://github.com/ruselportes/eo-chart-reader) and keeps its honest approach. It needs no Pine Script, so Pine's limits don't apply.
 
@@ -24,7 +24,7 @@ After you change the extension's files, click the reload icon on its card in `br
    - taker fee % per side (Binance and Bybit charge about 0.05% for most users);
    - max hold in bars, after which a backtest trade exits at the bar's close (0 = no limit);
    - the setup for the signal, or *Best setup (auto)*.
-3. **Signals** shows the signal from the last finished bar, with its stop and target, and a table of all seven setups: trades, win rate, average net return per trade, profit factor and verdict.
+3. **Signals** shows the signal from the last finished bar, with its stop and target, and a table of all setups: trades, win rate, average net return per trade, profit factor and verdict.
 4. When you open a position at your exchange, click **+ LONG** or **+ SHORT** at the same moment. The panel uses the live price as the entry and your stop and target, then closes the position when the price reaches one of them. **Close now** closes it at the live price. **Edit** sets your exchange's real entry and exit fills.
 5. **My trades** shows P/L, win rate, average per trade, profit factor, an honest verdict (needs 30+ trades), a running P/L chart, a breakdown (followed the signal, went against it, no signal; long or short; by asset), every trade, and a CSV export.
 
@@ -43,6 +43,17 @@ Each setup decides at the close of a finished bar. Settings are fixed on purpose
 | 20-bar breakout | close above the highest high of the previous 20 bars | close below the lowest low of the previous 20 bars |
 | Volume breakout | a 20-bar breakout up, on volume above 1.5× the previous 20 bars' average | a 20-bar breakout down, on volume above 1.5× the previous 20 bars' average |
 | RSI 14 reversal | RSI 14 crosses back up through 30 | RSI 14 crosses back down through 70 |
+| SMC BOS | close above the last swing high while structure is bullish or unknown (continuation) | close below the last swing low while structure is bearish or unknown |
+| SMC CHoCH | close above the last swing high while structure is bearish (reversal) | close below the last swing low while structure is bullish |
+| SMC FVG retest | price dips back into the last bullish fair value gap and closes above the gap's bottom | price rises back into the last bearish fair value gap and closes below the gap's top |
+| SMC liquidity sweep | the bar's low takes out the last swing low but closes back above it | the bar's high takes out the last swing high but closes back below it |
+
+SMC definitions, kept strict so they can be tested without hindsight:
+
+- **Swing high or low.** A bar whose high (low) beats the 3 bars on each side. It is known only 3 bars later, and the backtest only uses it from then on.
+- **Fair value gap (FVG).** A three-bar imbalance: bar 3's low is above bar 1's high (bullish), or bar 3's high is below bar 1's low (bearish). A gap counts for 30 bars. The first bar that comes back into the gap uses it up, whether or not that bar gives a signal.
+- **One use per level.** Each swing level is used once, by a break or a sweep. A bar that takes out both the last swing high and the last swing low gives no structure signal.
+- **Order blocks are not included.** Their definition varies too much to test fairly.
 
 ## How it judges
 
@@ -54,8 +65,8 @@ Each setup decides at the close of a finished bar. Settings are fixed on purpose
   - **Fees.** The taker fee is paid on entry and exit.
 - **Verdicts.**
   - Under 30 trades, a setup shows *too few trades*.
-  - *Beating fees so far* needs the average net return to be above zero with p below 0.05 / 7. That bar is corrected for testing seven setups at once.
-- **TAKE or SKIP.** The signal shows TAKE only when the setup's whole 95% range for the average net return is above zero. The range is wider for *Best setup*, because picking the best of seven needs a wider one. Otherwise the panel says SKIP, with the reason.
+  - *Beating fees so far* needs the average net return to be above zero with p below 0.05 / 11. That bar is corrected for testing eleven setups at once.
+- **TAKE or SKIP.** The signal shows TAKE only when the setup's whole 95% range for the average net return is above zero. The range is wider for *Best setup*, because picking the best of eleven needs a wider one. Otherwise the panel says SKIP, with the reason.
 - **Break-even win rate.** With a % stop and target, the panel shows the win rate needed to break even after fees. For example, a 0.3% stop, 0.6% target and 0.05% fee need 44.4%.
 
 ## Limits
