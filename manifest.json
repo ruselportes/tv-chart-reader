@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TV Chart Reader",
-  "version": "0.1.0",
+  "version": "0.6.0",
   "description": "Reads your TradingView chart, gives LONG/SHORT signals with stop and target for crypto perpetuals, and backtests honestly whether they beat fees.",
   "permissions": ["storage"],
   "content_scripts": [

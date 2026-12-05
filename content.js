@@ -12,6 +12,7 @@
   const LABEL = Object.fromEntries(E.SETUPS.map((s) => [s.id, s.label]));
   LABEL.best = 'Best setup (auto)';
   const store = chrome.storage.local;
+  const VERSION = (chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().version) || 'dev';
 
   let settings = { ...DEFAULTS };
   let trades = [];
@@ -253,7 +254,7 @@ input[type=text]{width:180px}`;
 
   const HTML = `
 <div class="box" id="box">
-  <div class="bar" id="bar"><b>Chart Reader</b><span id="mini"></span><button id="min" title="Shrink or expand">–</button></div>
+  <div class="bar" id="bar"><b>Chart Reader</b><span class="muted small">v${VERSION}</span><span id="mini"></span><button id="min" title="Shrink or expand">–</button></div>
   <div id="body">
     <div class="tabs" id="tabs">
       <button data-tab="reader">Signals</button><button data-tab="trades">My trades</button><button data-tab="settings">Settings</button>
