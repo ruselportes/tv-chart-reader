@@ -1,0 +1,325 @@
+// Pure logic, no page access: setups on the chart's bars, a stop/target backtest with fees, and trade statistics
+// for crypto perpetual futures. Loads in the extension and in Node (for tests).
+(function (root) {
+  'use strict';
+
+  const SETUPS = [
+    { id: 'follow', label: 'Follow last' },
+    { id: 'fade', label: 'Fade last' },
+    { id: 'streak3', label: 'Fade 3-streak' },
+    { id: 'ema', label: 'EMA 9/21 cross' },
+    { id: 'breakout', label: '20-bar breakout' },
+    { id: 'rsi', label: 'RSI 14 reversal' },
+  ];
+  const MIN_TRADES = 30;
+  // Six setups are tested at once, so "beating fees" needs p below 0.05 / 6.
+  const ALPHA = 0.05 / SETUPS.length;
+  const Z_ONE = 1.96;  // 95% range for one setup fixed in advance
+  const Z_BEST = 2.64; // 95% range split six ways, for picking the best of six
+
+  // ---------- indicators ----------
+
+  function ema(xs, n) {
+    const out = new Array(xs.length).fill(null);
+    if (xs.length < n) return out;
+    let s = 0;
+    for (let i = 0; i < n; i++) s += xs[i];
+    out[n - 1] = s / n;
+    const k = 2 / (n + 1);
+    for (let i = n; i < xs.length; i++) out[i] = xs[i] * k + out[i - 1] * (1 - k);
+    return out;
+  }
+
+  /** Wilder's RSI. */
+  function rsi(xs, n) {
+    const out = new Array(xs.length).fill(null);
+    if (xs.length <= n) return out;
+    let up = 0, dn = 0;
+    for (let i = 1; i <= n; i++) {
+      const d = xs[i] - xs[i - 1];
+      if (d > 0) up += d; else dn -= d;
+    }
+    up /= n; dn /= n;
+    out[n] = dn === 0 ? 100 : 100 - 100 / (1 + up / dn);
+    for (let i = n + 1; i < xs.length; i++) {
+      const d = xs[i] - xs[i - 1];
+      up = (up * (n - 1) + Math.max(d, 0)) / n;
+      dn = (dn * (n - 1) + Math.max(-d, 0)) / n;
+      out[i] = dn === 0 ? 100 : 100 - 100 / (1 + up / dn);
+    }
+    return out;
+  }
+
+  function indicators(bars) {
+    const closes = bars.map((b) => b.c);
+    return { ema9: ema(closes, 9), ema21: ema(closes, 21), rsi14: rsi(closes, 14) };
+  }
+
+  const color = (b) => (b.c > b.o ? 'G' : b.c < b.o ? 'R' : null);
+
+  /** 'L' (long) / 'S' (short) for an entry at the close of bar i, or null. Uses bars up to i only. */
+  function signal(id, bars, ind, i) {
+    const b = bars[i];
+    if (!b) return null;
+    const c = color(b);
+    switch (id) {
+      case 'follow': return c === 'G' ? 'L' : c === 'R' ? 'S' : null;
+      case 'fade': return c === 'G' ? 'S' : c === 'R' ? 'L' : null;
+      case 'streak3': {
+        if (i < 2 || !c) return null;
+        return color(bars[i - 1]) === c && color(bars[i - 2]) === c ? (c === 'G' ? 'S' : 'L') : null;
+      }
+      case 'ema': {
+        const f0 = ind.ema9[i - 1], s0 = ind.ema21[i - 1], f1 = ind.ema9[i], s1 = ind.ema21[i];
+        if (f0 == null || s0 == null) return null;
+        if (f0 <= s0 && f1 > s1) return 'L';
+        if (f0 >= s0 && f1 < s1) return 'S';
+        return null;
+      }
+      case 'breakout': {
+        const n = 20;
+        if (i < n) return null;
+        let hh = -Infinity, ll = Infinity;
+        for (let j = i - n; j < i; j++) { hh = Math.max(hh, bars[j].h); ll = Math.min(ll, bars[j].l); }
+        return b.c > hh ? 'L' : b.c < ll ? 'S' : null;
+      }
+      case 'rsi': {
+        const r0 = ind.rsi14[i - 1], r1 = ind.rsi14[i];
+        if (r0 == null) return null;
+        if (r0 < 30 && r1 >= 30) return 'L';
+        if (r0 > 70 && r1 <= 70) return 'S';
+        return null;
+      }
+    }
+    return null;
+  }
+
+  // ---------- trades ----------
+
+  /** Stop and target prices for an entry. cfg: { unit: '%' | 'pts', stop, target } (0 = none). */
+  function levels(entry, side, cfg) {
+    const dist = (x) => (!(x > 0) ? null : cfg.unit === 'pts' ? x : (entry * x) / 100);
+    const sd = dist(cfg.stop), td = dist(cfg.target);
+    const dir = side === 'L' ? 1 : -1;
+    return { stop: sd == null ? null : entry - dir * sd, target: td == null ? null : entry + dir * td };
+  }
+
+  /** Net return of a trade as a fraction of position size, after taker fees on entry and exit. */
+  function netReturn(side, entry, exit, feePct) {
+    const dir = side === 'L' ? 1 : -1;
+    return (dir * (exit - entry)) / entry - (feePct / 100) * (1 + exit / entry);
+  }
+
+  /**
+   * Follows a trade entered at the close of bar i through later bars. When one bar touches both stop and
+   * target, the order inside the bar is unknown, so the stop is assumed (the honest, pessimistic choice).
+   * A bar that opens beyond the stop fills at its open. After maxHold bars the trade exits at that bar's close.
+   * Returns { j, exit, reason } or null if still open.
+   */
+  function simulate(bars, i, side, cfg) {
+    const entry = bars[i].c;
+    const { stop, target } = levels(entry, side, cfg);
+    const long = side === 'L';
+    for (let j = i + 1; j < bars.length; j++) {
+      const b = bars[j];
+      if (stop != null) {
+        if (long ? b.o <= stop : b.o >= stop) return { j, exit: b.o, reason: 'stop' };
+        if (long ? b.l <= stop : b.h >= stop) return { j, exit: stop, reason: 'stop' };
+      }
+      if (target != null && (long ? b.h >= target : b.l <= target)) return { j, exit: target, reason: 'target' };
+      if (cfg.maxHold > 0 && j - i >= cfg.maxHold) return { j, exit: b.c, reason: 'time' };
+    }
+    return null;
+  }
+
+  /**
+   * Backtests every setup over the finished bars: one trade at a time per setup, entered at a signal bar's
+   * close. Returns per setup { trades: [{ i, j, side, entry, exit, reason, ret }], open, call }.
+   */
+  function backtest(bars, cfg) {
+    const ind = indicators(bars);
+    const out = {};
+    for (const s of SETUPS) {
+      const trades = [];
+      let open = null;
+      let i = 0;
+      while (i < bars.length) {
+        const side = signal(s.id, bars, ind, i);
+        if (!side) { i++; continue; }
+        const r = simulate(bars, i, side, cfg);
+        if (!r) {
+          open = { i, side, entry: bars[i].c, ...levels(bars[i].c, side, cfg) };
+          break;
+        }
+        trades.push({ i, j: r.j, side, entry: bars[i].c, exit: r.exit, reason: r.reason, ret: netReturn(side, bars[i].c, r.exit, cfg.feePct) });
+        i = r.j; // the next trade can start at the close of the exit bar
+      }
+      out[s.id] = { trades, open, call: bars.length ? signal(s.id, bars, ind, bars.length - 1) : null, stats: stats(trades.map((t) => t.ret)) };
+    }
+    return out;
+  }
+
+  // ---------- statistics ----------
+
+  /** Standard normal upper tail, P(Z > z). */
+  function upperTail(z) {
+    const t = 1 / (1 + 0.2316419 * Math.abs(z));
+    const d = 0.3989422804014327 * Math.exp((-z * z) / 2);
+    const p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+    return z >= 0 ? p : 1 - p;
+  }
+
+  /** Mean, spread and a one-sided test that the true mean is above 0 (normal approximation, fine from 30 up). */
+  function stats(xs) {
+    const n = xs.length;
+    let sum = 0, wins = 0, gain = 0, loss = 0;
+    for (const x of xs) {
+      sum += x;
+      if (x > 0) { wins++; gain += x; } else loss -= x;
+    }
+    const mean = n ? sum / n : null;
+    let sd = null, se = null, p = 1;
+    if (n > 1) {
+      let v = 0;
+      for (const x of xs) v += (x - mean) * (x - mean);
+      sd = Math.sqrt(v / (n - 1));
+      se = sd / Math.sqrt(n);
+      p = se > 0 ? upperTail(mean / se) : mean > 0 ? 0 : 1;
+    }
+    return { n, wins, winRate: n ? wins / n : null, mean, sd, se, total: sum, profitFactor: loss > 0 ? gain / loss : gain > 0 ? Infinity : null, p };
+  }
+
+  function range(st, z) {
+    if (st.n < 2 || st.se == null) return [null, null];
+    return [st.mean - z * st.se, st.mean + z * st.se];
+  }
+
+  function verdict(st) {
+    if (st.n < MIN_TRADES) return 'too few trades';
+    if (st.p < ALPHA) return 'beating fees so far';
+    return st.mean > 0 ? 'positive, could be luck' : 'losing money';
+  }
+
+  /**
+   * The signal to show: among setups with a signal on the last finished bar, the one whose measured record is
+   * most convincing (highest lower bound of its average net return). TAKE only with 30+ trades and the whole
+   * range above zero; otherwise SKIP.
+   */
+  function bestSignal(bt, only) {
+    const z = only ? Z_ONE : Z_BEST;
+    let best = null;
+    for (const s of SETUPS) {
+      if (only && s.id !== only) continue;
+      const r = bt[s.id];
+      if (!r || !r.call) continue;
+      const st = r.stats;
+      const [low, high] = range(st, z);
+      let decision = 'SKIP', reason;
+      if (st.n < MIN_TRADES) reason = `only ${st.n} past trades`;
+      else if (low > 0) { decision = 'TAKE'; reason = 'whole range above zero after fees'; }
+      else if (high < 0) reason = 'losing on this chart';
+      else reason = 'not proven';
+      const sig = { setup: s.id, side: r.call, n: st.n, mean: st.mean, low, high, decision, reason };
+      if (!best || (low == null ? -Infinity : low) > (best.low == null ? -Infinity : best.low)) best = sig;
+    }
+    return best;
+  }
+
+  /** Win rate needed to break even with fixed % stop and target and the fees (time exits ignored). */
+  function breakEvenWinRate(cfg) {
+    if (cfg.unit !== '%' || !(cfg.stop > 0) || !(cfg.target > 0)) return null;
+    const fees = 2 * cfg.feePct;
+    return (cfg.stop + fees) / (cfg.stop + cfg.target);
+  }
+
+  // ---------- your own trades ----------
+
+  /** P/L in quote currency (e.g. USDT) for a position of `size` notional. */
+  function tradePnl(t) {
+    if (t.exit == null || t.entry == null) return null;
+    return t.size * netReturn(t.side, t.entry, t.exit, t.feePct);
+  }
+
+  function closeTrade(t, exit, reason, at) {
+    t.exit = exit;
+    t.reason = reason;
+    t.closedAt = at;
+    t.status = 'closed';
+    t.pnl = tradePnl(t);
+  }
+
+  function summarize(trades) {
+    const done = trades.filter((t) => t.status === 'closed' && t.pnl != null);
+    const st = stats(done.map((t) => t.pnl));
+    let verdictKey = 'none';
+    if (st.n > 0) verdictKey = st.n < MIN_TRADES ? 'too-few' : st.p < 0.05 ? 'beating' : st.mean > 0 ? 'above-luck' : 'losing';
+    return { ...st, open: trades.length - done.length, verdict: verdictKey };
+  }
+
+  const VERDICT_TEXT = {
+    'none': 'No closed trades yet.',
+    'too-few': `Too few trades to judge. You need at least ${MIN_TRADES}; luck dominates short runs.`,
+    'beating': 'Making money by more than luck would usually give (p < 0.05). Keep logging: it must hold up.',
+    'above-luck': 'In profit, but a run like this happens by luck often. Not proven.',
+    'losing': 'At or below zero after fees: this is losing money.',
+  };
+
+  /** Running P/L after each closed trade, oldest first. */
+  function equityCurve(trades) {
+    const done = trades.filter((t) => t.status === 'closed' && t.pnl != null).sort((a, b) => a.closedAt - b.closedAt);
+    let total = 0;
+    return done.map((t) => (total += t.pnl));
+  }
+
+  function groupBy(trades, key) {
+    const m = new Map();
+    for (const t of trades) {
+      const k = key(t);
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(t);
+    }
+    return [...m.entries()].map(([k, list]) => ({ key: k, summary: summarize(list) }));
+  }
+
+  function followKey(t) {
+    if (!t.call) return 'No signal (your own)';
+    return t.call === t.side ? 'Followed the signal' : 'Against the signal';
+  }
+
+  /** Chart timeframe ("1", "5", "60", "1S", "D", "W") in seconds, or null. */
+  function resSeconds(res) {
+    if (typeof res !== 'string') return null;
+    const m = /^(\d*)([SDWM]?)$/.exec(res);
+    if (!m) return null;
+    const n = m[1] ? +m[1] : 1;
+    return n * ({ '': 60, S: 1, D: 86400, W: 604800, M: 2592000 })[m[2]];
+  }
+
+  /** Recent prices of one symbol, to look up the price at a moment. */
+  class PriceLog {
+    constructor(keepMs = 10 * 60000) {
+      this.keepMs = keepMs;
+      this.items = [];
+    }
+    push(price, t) {
+      this.items.push([t, price]);
+      if (this.items[0][0] < t - this.keepMs * 1.5) {
+        const cut = t - this.keepMs;
+        let k = 0;
+        while (k < this.items.length && this.items[k][0] < cut) k++;
+        this.items.splice(0, k);
+      }
+    }
+    last() {
+      return this.items.length ? this.items[this.items.length - 1] : null;
+    }
+  }
+
+  const api = {
+    SETUPS, MIN_TRADES, ALPHA, ema, rsi, indicators, signal, levels, netReturn, simulate, backtest, stats, range,
+    verdict, bestSignal, breakEvenWinRate, tradePnl, closeTrade, summarize, VERDICT_TEXT, equityCurve, groupBy,
+    followKey, resSeconds, upperTail, PriceLog,
+  };
+  root.TVCR = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
