@@ -25,6 +25,7 @@
   let bars = new Map(); // bar time (s) -> { t, o, h, l, c }
   let closed = [];      // finished bars, oldest first (every bar except the newest, which is still forming)
   let bt = null;
+  let dec = null;       // decimals the chart's prices use, to round stop and target levels
   let btDirty = false;
   const prices = new Map(); // symbol -> PriceLog
   const barSeen = new Map(); // symbol -> time of its last chart bar update
@@ -180,7 +181,7 @@ button:hover{background:#363a45}
 .tabs{display:flex;border-bottom:1px solid #363a45}
 .tabs button{flex:1;border:0;border-radius:0;background:none;padding:6px}
 .tabs button.on{color:#fff;box-shadow:inset 0 -2px #2962ff}
-section{padding:8px;max-height:72vh;overflow:auto}
+section{padding:8px;max-height:72vh;overflow-y:auto;overflow-x:hidden}
 section[hidden]{display:none}
 .call{font-size:22px;font-weight:700;text-align:center;padding:6px;border-radius:6px;background:#2a2e39;margin-top:4px}
 .L{color:#26a69a}.S{color:#ef5350}
@@ -189,6 +190,7 @@ section[hidden]{display:none}
 .notice{color:#f0b90b}
 table{width:100%;border-collapse:collapse;margin:6px 0}
 td,th{padding:2px 3px;text-align:left;border-bottom:1px solid #2a2e39;font-weight:normal;white-space:nowrap}
+td.verdict{white-space:normal;line-height:1.2}
 th{color:#787b86}
 td.num,th.num{text-align:right}
 tr.sel td{background:#262b38}
@@ -247,6 +249,18 @@ canvas{display:block;width:100%;height:90px;background:#131722;border-radius:4px
   const pct = (x, d = 1) => (x == null || !Number.isFinite(x) ? '–' : (x * 100).toFixed(d) + '%');
   const money = (x) => (x == null || !Number.isFinite(x) ? '–' : (x < 0 ? '-' : '+') + Math.abs(x).toFixed(2));
   const px = (x) => (x == null || !Number.isFinite(x) ? '–' : String(+x.toPrecision(8)));
+  /** A stop or target price, rounded to the chart's price precision. */
+  const pxl = (x) => (x == null || !Number.isFinite(x) || dec == null ? px(x) : x.toFixed(dec));
+  function decimalsOf(list) {
+    let d = 0;
+    for (const b of list.slice(-100)) {
+      for (const v of [b.o, b.h, b.l, b.c]) {
+        const frac = String(+v.toPrecision(10)).split('.')[1];
+        if (frac && !/e/i.test(frac)) d = Math.max(d, frac.length);
+      }
+    }
+    return Math.min(d, 8);
+  }
   const sideText = (s) => (s === 'L' ? '▲ LONG' : s === 'S' ? '▼ SHORT' : 'No signal');
   const reasonText = { stop: 'stop', target: 'target', manual: 'closed', edited: 'edited', time: 'time' };
 
@@ -365,7 +379,7 @@ canvas{display:block;width:100%;height:90px;background:#131722;border-radius:4px
     $('mini').className = sig ? sig.side : '';
     if (sig && lastBar) {
       const lv = E.levels(lastBar.c, sig.side, cfg());
-      $('lv').innerHTML = `Signal close ${px(lastBar.c)} · <span class="S">stop ${px(lv.stop)}</span> · <span class="L">target ${px(lv.target)}</span>`;
+      $('lv').innerHTML = `Signal close ${px(lastBar.c)} · <span class="S">stop ${pxl(lv.stop)}</span> · <span class="L">target ${pxl(lv.target)}</span>`;
     } else $('lv').textContent = '';
     $('sub').textContent = `${LABEL[settings.rule]}${sig && settings.rule === 'best' ? ': ' + LABEL[sig.setup] : ''}` +
       (left != null ? ` · bar closes in ${fmtLeft(left)}` : '');
@@ -383,7 +397,7 @@ canvas{display:block;width:100%;height:90px;background:#131722;border-radius:4px
       rows += `<tr class="${sig && sig.setup === s.id ? 'sel' : ''}"><td>${s.label}</td>` +
         `<td class="${c || ''}">${c === 'L' ? '▲' : c === 'S' ? '▼' : '–'}${r && r.open ? '<span class="muted small" title="A backtest trade is still open">●</span>' : ''}</td>` +
         `<td class="num">${st.n}</td><td class="num">${pct(st.winRate, 0)}</td><td class="num">${pct(st.mean, 3)}</td>` +
-        `<td class="num">${pf == null ? '–' : pf === Infinity ? '∞' : pf.toFixed(2)}</td><td class="small">${r ? E.verdict(st) : '–'}</td></tr>`;
+        `<td class="num">${pf == null ? '–' : pf === Infinity ? '∞' : pf.toFixed(2)}</td><td class="small verdict">${r ? E.verdict(st) : '–'}</td></tr>`;
     }
     $('rules').innerHTML = rows;
     const be = E.breakEvenWinRate(cfg());
@@ -404,7 +418,7 @@ canvas{display:block;width:100%;height:90px;background:#131722;border-radius:4px
       $('open').innerHTML = list.map((t) => {
         const head = `<span class="${t.side}">${t.side === 'L' ? '▲ LONG' : '▼ SHORT'}</span> ${esc(t.asset)} ${t.size} USDT @ ${px(t.entry)}`;
         if (t.status === 'open') {
-          return `<div class="trade">${head} · P/L <span data-live="${t.id}"></span><div class="small muted">stop ${px(t.stop)} · target ${px(t.target)}</div>` +
+          return `<div class="trade">${head} · P/L <span data-live="${t.id}"></span><div class="small muted">stop ${pxl(t.stop)} · target ${pxl(t.target)}</div>` +
             `<div class="row"><button data-close="${t.id}">Close now</button><button data-edit="${t.id}">Edit</button></div></div>`;
         }
         return `<div class="trade">${head} → ${px(t.exit)} (${reasonText[t.reason] || ''}) <b class="${t.pnl < 0 ? 'S' : 'L'}">${money(t.pnl)}</b>` +
@@ -477,6 +491,7 @@ canvas{display:block;width:100%;height:90px;background:#131722;border-radius:4px
     if (btDirty) {
       btDirty = false;
       bt = closed.length ? E.backtest(closed, cfg()) : null;
+      dec = closed.length ? decimalsOf(closed) : null;
     }
     if (!ready) return;
     if (view.tab === 'reader' || view.collapsed) renderReader(now);
