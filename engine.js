@@ -255,11 +255,14 @@
         const inMs = (bars[i].t + barSec) * 1000;
         const outMs = (bars[r.j].t + (r.reason === 'time' ? barSec : barSec / 2)) * 1000;
         const periods = cfg.fundingPct ? fundingPeriods(inMs, outMs) : 0;
+        const dir = side === 'L' ? 1 : -1;
         trades.push({ i, j: r.j, side, entry: bars[i].c, exit: r.exit, reason: r.reason, periods,
+          gross: (dir * (r.exit - bars[i].c)) / bars[i].c, // price move only, before fees and funding
           ret: netReturn(side, bars[i].c, r.exit, cfg.feePct, cfg.fundingPct || 0, periods) });
         i = r.j; // the next trade can start at the close of the exit bar
       }
-      out[s.id] = { trades, open, call: bars.length ? signal(s.id, bars, ind, bars.length - 1) : null, stats: stats(trades.map((t) => t.ret)) };
+      const gross = trades.length ? trades.reduce((a, t) => a + t.gross, 0) / trades.length : null;
+      out[s.id] = { trades, open, call: bars.length ? signal(s.id, bars, ind, bars.length - 1) : null, stats: stats(trades.map((t) => t.ret)), gross };
     }
     return out;
   }

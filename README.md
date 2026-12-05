@@ -25,7 +25,7 @@ After you change the extension's files, click the reload icon on its card in `br
    - funding % per 8 h for perpetuals (default 0.01%; negative if shorts pay);
    - max hold in bars, after which a backtest trade exits at the bar's close (0 = no limit);
    - the setup for the signal, or *Best setup (auto)*.
-3. **Signals** shows the signal from the last finished bar, with its stop and target, and a table of all setups: trades, win rate, average net return per trade, profit factor and verdict.
+3. **Signals** shows the signal from the last finished bar, with its stop and target, and a table of all setups: trades, win rate, **Gross** (average return per trade from the price move alone) and **Net** (after fees and funding), profit factor and verdict. Gross near zero means the setup has no edge to begin with; gross above zero but net below means costs eat the edge.
 4. When you open a position at your exchange, click **+ LONG** or **+ SHORT** at the same moment. The panel uses the live price as the entry and your stop and target, then closes the position when the price reaches one of them. **Close now** closes it at the live price. **Edit** sets your exchange's real entry and exit fills.
 5. **My trades** shows P/L, win rate, average per trade, profit factor, an honest verdict (needs 30+ trades), a running P/L chart, a breakdown (followed the signal, went against it, no signal; long or short; by asset), every trade, and a CSV export.
 

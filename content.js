@@ -214,7 +214,7 @@
 
   const CSS = `
 :host{all:initial}
-.box{width:380px;font:12px/1.4 -apple-system,"Segoe UI",Roboto,sans-serif;color:#d1d4dc;background:#1e222d;
+.box{width:430px;font:12px/1.4 -apple-system,"Segoe UI",Roboto,sans-serif;color:#d1d4dc;background:#1e222d;
   border:1px solid #363a45;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.45);overflow:hidden}
 .bar{display:flex;align-items:center;gap:8px;padding:6px 8px;background:#2a2e39;cursor:move;user-select:none;touch-action:none}
 .bar b{color:#fff}
@@ -440,7 +440,7 @@ input[type=text]{width:180px}`;
         (sig.n > 1 ? ` · avg net ${pct(sig.mean, 3)} (${pct(sig.low, 3)} to ${pct(sig.high, 3)})` : '')
       : '';
 
-    let rows = '<tr><th>Setup</th><th>Now</th><th class="num">Trades</th><th class="num">Win</th><th class="num">Avg net</th><th class="num">PF</th><th>Verdict</th></tr>';
+    let rows = '<tr><th>Setup</th><th>Now</th><th class="num">Trades</th><th class="num">Win</th><th class="num" title="Average return per trade before fees and funding">Gross</th><th class="num" title="Average return per trade after fees and funding">Net</th><th class="num">PF</th><th>Verdict</th></tr>';
     for (const s of E.SETUPS) {
       const r = bt && bt[s.id];
       const st = r ? r.stats : { n: 0 };
@@ -448,7 +448,7 @@ input[type=text]{width:180px}`;
       const pf = st.profitFactor;
       rows += `<tr class="${sig && sig.setup === s.id ? 'sel' : ''}"><td>${s.label}</td>` +
         `<td class="${c || ''}">${c === 'L' ? '▲' : c === 'S' ? '▼' : '–'}${r && r.open ? '<span class="muted small" title="A backtest trade is still open">●</span>' : ''}</td>` +
-        `<td class="num">${st.n}</td><td class="num">${pct(st.winRate, 0)}</td><td class="num">${pct(st.mean, 3)}</td>` +
+        `<td class="num">${st.n}</td><td class="num">${pct(st.winRate, 0)}</td><td class="num">${pct(r ? r.gross : null, 3)}</td><td class="num">${pct(st.mean, 3)}</td>` +
         `<td class="num">${pf == null ? '–' : pf === Infinity ? '∞' : pf.toFixed(2)}</td><td class="small verdict">${r ? E.verdict(st) : '–'}</td></tr>`;
     }
     $('rules').innerHTML = rows;

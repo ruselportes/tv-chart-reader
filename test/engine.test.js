@@ -148,6 +148,8 @@ near(E.netReturn('S', 100, 98, 0), 0.02);
       (st.mean * 100).toFixed(3) + '% avg net', E.verdict(st));
     assert.ok(st.n > 30);
     assert.notStrictEqual(E.verdict(st), 'beating fees so far');
+    // Gross minus net is the average cost per trade: at least the round-trip fee (about 0.1%).
+    assert.ok(r.gross - st.mean > 0.00099, s.label + ' gross ' + r.gross + ' net ' + st.mean);
   }
   near(E.breakEvenWinRate(cfg), 0.4 / 0.9);
 }
