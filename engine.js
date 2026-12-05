@@ -190,10 +190,22 @@
     return { stop: sd == null ? null : entry - dir * sd, target: td == null ? null : entry + dir * td };
   }
 
-  /** Net return of a trade as a fraction of position size, after taker fees on entry and exit. */
-  function netReturn(side, entry, exit, feePct) {
+  const FUNDING_MS = 8 * 3600000; // perpetual funding settles every 8 h: 00:00, 08:00, 16:00 UTC (OKX, Binance)
+
+  /** Funding settlements a position open from `fromMs` to `toMs` pays or receives. */
+  function fundingPeriods(fromMs, toMs) {
+    if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return 0;
+    return Math.max(0, Math.floor(toMs / FUNDING_MS) - Math.floor(fromMs / FUNDING_MS));
+  }
+
+  /**
+   * Net return of a trade as a fraction of position size, after taker fees on entry and exit and funding.
+   * fundingPct is the rate per 8 h: when positive, longs pay it and shorts receive it (negative: the reverse).
+   * Funding is charged on the entry notional, once per settlement the position was open across.
+   */
+  function netReturn(side, entry, exit, feePct, fundingPct = 0, periods = 0) {
     const dir = side === 'L' ? 1 : -1;
-    return (dir * (exit - entry)) / entry - (feePct / 100) * (1 + exit / entry);
+    return (dir * (exit - entry)) / entry - (feePct / 100) * (1 + exit / entry) - (dir * (fundingPct / 100) * periods);
   }
 
   /**
@@ -237,7 +249,14 @@
           open = { i, side, entry: bars[i].c, ...levels(bars[i].c, side, cfg) };
           break;
         }
-        trades.push({ i, j: r.j, side, entry: bars[i].c, exit: r.exit, reason: r.reason, ret: netReturn(side, bars[i].c, r.exit, cfg.feePct) });
+        // Bar times are bar opens (s). Entry is at bar i's close; a stop or target exit is placed mid-bar j,
+        // a time exit at bar j's close.
+        const barSec = cfg.barSec || 60;
+        const inMs = (bars[i].t + barSec) * 1000;
+        const outMs = (bars[r.j].t + (r.reason === 'time' ? barSec : barSec / 2)) * 1000;
+        const periods = cfg.fundingPct ? fundingPeriods(inMs, outMs) : 0;
+        trades.push({ i, j: r.j, side, entry: bars[i].c, exit: r.exit, reason: r.reason, periods,
+          ret: netReturn(side, bars[i].c, r.exit, cfg.feePct, cfg.fundingPct || 0, periods) });
         i = r.j; // the next trade can start at the close of the exit bar
       }
       out[s.id] = { trades, open, call: bars.length ? signal(s.id, bars, ind, bars.length - 1) : null, stats: stats(trades.map((t) => t.ret)) };
@@ -332,10 +351,11 @@
 
   // ---------- your own trades ----------
 
-  /** P/L in quote currency (e.g. USDT) for a position of `size` notional. */
-  function tradePnl(t) {
+  /** P/L in quote currency (e.g. USDT) for a position of `size` notional; funding up to its close (or `now`). */
+  function tradePnl(t, now) {
     if (t.exit == null || t.entry == null) return null;
-    return t.size * netReturn(t.side, t.entry, t.exit, t.feePct);
+    const periods = t.fundingPct ? fundingPeriods(t.openedAt, t.closedAt || now || Date.now()) : 0;
+    return t.size * netReturn(t.side, t.entry, t.exit, t.feePct, t.fundingPct || 0, periods);
   }
 
   function closeTrade(t, exit, reason, at) {
@@ -441,7 +461,7 @@
   }
 
   const api = {
-    SETUPS, MIN_TRADES, ALPHA, Z_BEST, zFor, ema, smc, rsi, indicators, signal, levels, netReturn, simulate, backtest, stats, range,
+    SETUPS, MIN_TRADES, ALPHA, Z_BEST, zFor, ema, smc, rsi, indicators, signal, levels, netReturn, fundingPeriods, simulate, backtest, stats, range,
     verdict, bestSignal, breakEvenWinRate, tradePnl, closeTrade, summarize, VERDICT_TEXT, equityCurve, groupBy,
     followKey, resSeconds, upperTail, PriceLog, basis, spotSymbolFor,
   };

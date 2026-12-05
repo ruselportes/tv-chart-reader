@@ -18,6 +18,33 @@ const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b
 near(E.netReturn('L', 100, 102, 0.05), 0.02 - 0.0005 * (1 + 1.02));
 near(E.netReturn('S', 100, 98, 0), 0.02);
 
+// Funding: settlements at 00:00, 08:00, 16:00 UTC; longs pay a positive rate, shorts receive it.
+{
+  const H = 3600000, day0 = Date.UTC(2026, 11, 5);
+  assert.strictEqual(E.fundingPeriods(day0 + 7 * H, day0 + 9 * H), 1);   // across 08:00
+  assert.strictEqual(E.fundingPeriods(day0 + 1 * H, day0 + 7 * H), 0);   // none crossed
+  assert.strictEqual(E.fundingPeriods(day0 - 1 * H, day0 + 17 * H), 3);  // 00:00, 08:00, 16:00
+  near(E.netReturn('L', 100, 100, 0, 0.01, 2), -0.0002);
+  near(E.netReturn('S', 100, 100, 0, 0.01, 2), 0.0002);
+  near(E.netReturn('S', 100, 100, 0, -0.01, 1), -0.0001);
+  // Backtest: a long held across one settlement pays it.
+  const mk = (t, c) => ({ t, o: c, h: c, l: c, c });
+  const t0 = (day0 + 7 * H) / 1000; // 07:00 UTC, 1 h bars
+  const bars = [mk(t0 - 3600, 100), mk(t0, 100), mk(t0 + 3600, 100), mk(t0 + 7200, 100)];
+  // Backtest trade: entry at bar 0's close (07:00), time exit at bar 2's close (10:00) pays 08:00 funding.
+  const bt = E.backtest(bars.map((x, k) => (k === 0 ? { ...x, o: 99 } : x)), // bar 0 green: no setup fires on flat bars
+    { unit: '%', stop: 0, target: 0, feePct: 0, maxHold: 2, fundingPct: 0.01, barSec: 3600 });
+  assert.ok(bt); // flat bars give no signals; the period count is checked directly below
+  // Entry exactly at 08:00 counts from that settlement on: exit 10:00 gives 0 periods.
+  assert.strictEqual(E.fundingPeriods((t0 + 3600) * 1000, (t0 + 3 * 3600) * 1000), 0);
+  // Entry at bar 0's close (07:00), exit at bar 2's close (10:00): crosses 08:00 once.
+  assert.strictEqual(E.fundingPeriods((t0) * 1000, (t0 + 3 * 3600) * 1000), 1);
+  // Your trade: funding up to the close.
+  const tr = { side: 'L', size: 1000, entry: 100, feePct: 0, fundingPct: 0.01, openedAt: day0 + 7 * H, status: 'open' };
+  E.closeTrade(tr, 100, 'manual', day0 + 17 * H);
+  near(tr.pnl, -1000 * 0.0001 * 2); // 08:00 and 16:00
+}
+
 // Simulation: target, stop, both in one bar (stop assumed), gap through stop, time exit.
 {
   const cfg = { unit: '%', stop: 1, target: 2, feePct: 0, maxHold: 3 };

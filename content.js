@@ -7,7 +7,7 @@
   window.__tvcrPanel = true;
   const E = globalThis.TVCR;
 
-  const DEFAULTS = { size: 100, unit: '%', stop: 0.3, target: 0.6, feePct: 0.05, maxHold: 60, rule: 'best', spotSym: '', expiry: '', ratePct: 5 };
+  const DEFAULTS = { size: 100, unit: '%', stop: 0.3, target: 0.6, feePct: 0.05, maxHold: 60, rule: 'best', spotSym: '', expiry: '', ratePct: 5, fundingPct: 0.01 };
   const TEXT_KEYS = ['rule', 'unit', 'spotSym', 'expiry'];
   const LABEL = Object.fromEntries(E.SETUPS.map((s) => [s.id, s.label]));
   LABEL.best = 'Best setup (auto)';
@@ -31,8 +31,15 @@
   const prices = new Map(); // symbol -> PriceLog
   const barSeen = new Map(); // symbol -> time of its last chart bar update
 
+  /** Funding applies to perpetual charts only (TradingView names them with a .P suffix). */
+  const isPerp = (sym) => typeof sym === 'string' && /\.P$/i.test(sym);
+
   function cfg() {
-    return { unit: settings.unit, stop: settings.stop, target: settings.target, feePct: settings.feePct, maxHold: settings.maxHold };
+    return {
+      unit: settings.unit, stop: settings.stop, target: settings.target, feePct: settings.feePct, maxHold: settings.maxHold,
+      fundingPct: active && isPerp(active.sym) ? settings.fundingPct : 0,
+      barSec: (active && E.resSeconds(active.res)) || 60,
+    };
   }
 
   // ---------- data from hook.js ----------
@@ -135,6 +142,7 @@
     const lv = entry == null ? { stop: null, target: null } : E.levels(entry, side, cfg());
     trades.push({
       id: now, openedAt: now, asset: active ? active.sym : '?', side, size: settings.size, feePct: settings.feePct,
+      fundingPct: active && isPerp(active.sym) ? settings.fundingPct : 0,
       entry, stop: lv.stop, target: lv.target, exit: null, closedAt: null, reason: null, pnl: null,
       status: entry == null ? 'closed' : 'open', setup: sig ? sig.setup : null, call: sig ? sig.side : null,
     });
@@ -270,6 +278,7 @@ input[type=text]{width:180px}`;
       <label>Stop loss <input id="s-stop" type="number" min="0" step="any"></label>
       <label>Take profit <input id="s-target" type="number" min="0" step="any"></label>
       <label>Taker fee % per side <input id="s-feePct" type="number" min="0" step="any"></label>
+      <label title="Positive: longs pay, shorts receive. Charged at 00:00, 08:00 and 16:00 UTC. Perpetual (.P) charts only.">Funding % per 8 h (perps) <input id="s-fundingPct" type="number" step="any"></label>
       <label>Max hold (bars, 0 = none) <input id="s-maxHold" type="number" min="0" step="1"></label>
       <label>Spot symbol (basis) <input id="s-spotSym" type="text" placeholder="auto: chart symbol without .P"></label>
       <label>Expiry (dated futures only) <input id="s-expiry" type="date"></label>
@@ -387,7 +396,7 @@ input[type=text]{width:180px}`;
     if (key === 'spotSym') v = v.trim().toUpperCase();
     if (!TEXT_KEYS.includes(key)) {
       v = Number(v);
-      if (!Number.isFinite(v) || v < 0) {
+      if (!Number.isFinite(v) || (v < 0 && key !== 'fundingPct')) {
         e.target.value = settings[key];
         return;
       }
@@ -445,7 +454,8 @@ input[type=text]{width:180px}`;
     const be = E.breakEvenWinRate(cfg());
     $('be').textContent = (be != null ? `With these stop, target and fees you need a ${pct(be)} win rate to break even. ` : '') +
       'Backtest: entry at the signal bar\'s close; if a bar touches both stop and target, the stop is counted. ' +
-      'No slippage or funding. Not financial advice.';
+      (cfg().fundingPct ? `Funding ${settings.fundingPct}% per 8 h is included (longs pay when positive). ` : 'No funding (not a perpetual chart). ') +
+      'No slippage. Not financial advice.';
     renderBasis(now);
     renderOpen(now);
   }
@@ -511,7 +521,7 @@ input[type=text]{width:180px}`;
     for (const el of root.querySelectorAll('[data-live]')) {
       const t = trades.find((x) => x.id === +el.dataset.live);
       const p = t && lastPrice(t.asset);
-      const pnl = t && p != null ? E.tradePnl({ ...t, exit: p }) : null;
+      const pnl = t && p != null ? E.tradePnl({ ...t, exit: p }, now) : null;
       el.textContent = money(pnl);
       el.className = pnl == null ? '' : pnl < 0 ? 'S' : 'L';
     }

@@ -22,6 +22,7 @@ After you change the extension's files, click the reload icon on its card in `br
    - position size (USDT notional);
    - stop loss and take profit, in % of entry or in price points;
    - taker fee % per side (Binance and Bybit charge about 0.05% for most users);
+   - funding % per 8 h for perpetuals (default 0.01%; negative if shorts pay);
    - max hold in bars, after which a backtest trade exits at the bar's close (0 = no limit);
    - the setup for the signal, or *Best setup (auto)*.
 3. **Signals** shows the signal from the last finished bar, with its stop and target, and a table of all setups: trades, win rate, average net return per trade, profit factor and verdict.
@@ -35,7 +36,7 @@ Drag the title bar to move the panel. Click **–** to shrink it to one line wit
 Under the setups table, the **Basis** box compares the chart's futures price with spot:
 
 - **Premium.** The futures price minus spot, in % and in price.
-- **Perpetuals.** The premium's average and range over the last hour, and how far today's premium is from that average, in standard deviations. A perpetual has no expiry, so funding keeps it near spot. TradingView's quotes don't include the funding rate, so the panel doesn't show it.
+- **Perpetuals.** The premium's average and range over the last hour, and how far today's premium is from that average, in standard deviations. A perpetual has no expiry, so funding keeps it near spot. TradingView's quotes don't include the funding rate, so the panel doesn't show it; the backtest uses the rate you set (see below).
 - **Dated futures.** Set the contract's expiry date in Settings. The box then applies the cost-of-carry formula: `F = S × (1 + (r − d) × t / 365)`, with no dividend for crypto (d = 0), expiry at 08:00 UTC, and your rate *r* from Settings (default 5% a year). It shows days to expiry, the **annualized basis** `(F / S − 1) × 365 / t`, the fair value, and how far the futures price is above or below it. A futures price above fair value points to cash-and-carry: buy spot and short the futures. Below fair value points to the reverse. Both are before fees.
 
 The spot price comes from TradingView's quotes, so **the spot symbol must be in your TradingView watchlist**. The panel uses the chart symbol without `.P` (for example `OKX:BTCUSDT.P` becomes `OKX:BTCUSDT`). To use another symbol, set it under **Settings → Spot symbol**.
@@ -70,6 +71,7 @@ SMC definitions, kept strict so they can be tested without hindsight:
   - **Order inside a bar.** When one bar touches both stop and target, the order inside the bar is unknown, so the stop is counted.
   - **Gaps.** A bar that opens beyond the stop fills at its open.
   - **Fees.** The taker fee is paid on entry and exit.
+  - **Funding (perpetual `.P` charts only).** The backtest charges *Funding % per 8 h* from Settings (default 0.01%, the usual base rate) at every 00:00, 08:00 and 16:00 UTC a trade is held across. A positive rate costs longs and pays shorts; a negative rate is the reverse. Your logged trades are charged the same way. TradingView doesn't provide the real funding rate, so check yours at your exchange and set it. A trade's exit time inside a bar isn't known, so stop and target exits are placed mid-bar.
 - **Verdicts.**
   - Under 30 trades, a setup shows *too few trades*.
   - *Beating fees so far* needs the average net return to be above zero with p below 0.05 / 8. That bar is corrected for testing eight setups at once.
@@ -79,7 +81,7 @@ SMC definitions, kept strict so they can be tested without hindsight:
 ## Limits
 
 - **Desktop only.** Phone browsers, Brave on Android included, don't run extensions.
-- **The backtest is simpler than real trading.** It has no slippage, no funding payments, no partial fills and no liquidation. Real results are worse.
+- **The backtest is simpler than real trading.** It has no slippage, no partial fills and no liquidation, and funding uses one fixed rate instead of the real one. Real results are worse.
 - **Prices are TradingView's.** They can differ slightly from your exchange's fills. Use **Edit** to enter your real fills.
 - **History is what the chart has loaded.** That's about 300 bars when the chart opens, and more as you scroll back. A short history gives few trades.
 - **Positions close only while the chart page is open.** With the page closed, open positions stay open until you return; use **Edit** to enter the real exit.
