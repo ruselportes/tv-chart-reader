@@ -146,6 +146,21 @@ near(E.netReturn('S', 100, 98, 0), 0.02);
   assert.deepStrictEqual(E.equityCurve(few).map((x) => Math.round(x)), [1, 0]);
 }
 
+// Basis: premium for a perp; cost of carry for a dated contract (the article's index example, d = 0 here).
+{
+  const perp = E.basis({ fut: 101, spot: 100, expiry: null, ratePct: 5, now: 0 });
+  near(perp.premium, 0.01); near(perp.diff, 1);
+  assert.strictEqual(perp.annualized, null);
+  const day = 86400000;
+  const q = E.basis({ fut: 22150, spot: 22000, expiry: 30 * day, ratePct: 7, now: 0 });
+  near(q.fair, 22000 * (1 + 0.07 * 30 / 365));
+  near(q.annualized, (22150 / 22000 - 1) * 365 / 30);
+  assert.ok(q.mispricing > 0); // futures above fair value: "overvalued", the cash-and-carry side
+  assert.strictEqual(E.basis({ fut: 1, spot: 0, expiry: null, ratePct: 0, now: 0 }), null);
+  assert.strictEqual(E.spotSymbolFor('OKX:BTCUSDT.P'), 'OKX:BTCUSDT');
+  assert.strictEqual(E.spotSymbolFor('OKX:BTCUSDT'), null);
+}
+
 assert.strictEqual(E.resSeconds('1'), 60);
 assert.strictEqual(E.resSeconds('5'), 300);
 assert.strictEqual(E.resSeconds('1S'), 1);

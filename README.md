@@ -30,6 +30,16 @@ After you change the extension's files, click the reload icon on its card in `br
 
 Drag the title bar to move the panel. Click **–** to shrink it to one line with the signal and the countdown to the bar close.
 
+## Basis (futures vs spot)
+
+Under the setups table, the **Basis** box compares the chart's futures price with spot:
+
+- **Premium.** The futures price minus spot, in % and in price.
+- **Perpetuals.** The premium's average and range over the last hour, and how far today's premium is from that average, in standard deviations. A perpetual has no expiry, so funding keeps it near spot. TradingView's quotes don't include the funding rate, so the panel doesn't show it.
+- **Dated futures.** Set the contract's expiry date in Settings. The box then applies the cost-of-carry formula: `F = S × (1 + (r − d) × t / 365)`, with no dividend for crypto (d = 0), expiry at 08:00 UTC, and your rate *r* from Settings (default 5% a year). It shows days to expiry, the **annualized basis** `(F / S − 1) × 365 / t`, the fair value, and how far the futures price is above or below it. A futures price above fair value points to cash-and-carry: buy spot and short the futures. Below fair value points to the reverse. Both are before fees.
+
+The spot price comes from TradingView's quotes, so **the spot symbol must be in your TradingView watchlist**. The panel uses the chart symbol without `.P` (for example `OKX:BTCUSDT.P` becomes `OKX:BTCUSDT`). To use another symbol, set it under **Settings → Spot symbol**.
+
 ## Setups
 
 Each setup decides at the close of a finished bar. Settings are fixed on purpose: tuning them on the same history makes the backtest look better than it will trade.

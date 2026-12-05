@@ -7,7 +7,8 @@
   window.__tvcrPanel = true;
   const E = globalThis.TVCR;
 
-  const DEFAULTS = { size: 100, unit: '%', stop: 0.3, target: 0.6, feePct: 0.05, maxHold: 60, rule: 'best' };
+  const DEFAULTS = { size: 100, unit: '%', stop: 0.3, target: 0.6, feePct: 0.05, maxHold: 60, rule: 'best', spotSym: '', expiry: '', ratePct: 5 };
+  const TEXT_KEYS = ['rule', 'unit', 'spotSym', 'expiry'];
   const LABEL = Object.fromEntries(E.SETUPS.map((s) => [s.id, s.label]));
   LABEL.best = 'Best setup (auto)';
   const store = chrome.storage.local;
@@ -83,6 +84,40 @@
     const x = l && l.last();
     return x ? x[1] : null;
   };
+
+  // ---------- basis: chart futures vs spot ----------
+
+  let basisNow = null;   // { spotSym, b } or { spotSym, missing } for the chart symbol
+  let basisKey = null;   // futures|spot pair the history belongs to
+  let basisHist = [];    // [time ms, premium], one a second, last 60 minutes
+  const BASIS_STALE_MS = 5 * 60000;
+
+  function spotSym() {
+    return settings.spotSym || (active ? E.spotSymbolFor(active.sym) : null);
+  }
+
+  /** Dated contracts on OKX and Binance settle at 08:00 UTC on their expiry day. */
+  function expiryMs() {
+    const t = settings.expiry ? Date.parse(settings.expiry + 'T08:00:00Z') : NaN;
+    return Number.isFinite(t) ? t : null;
+  }
+
+  function sampleBasis(now) {
+    const sym = spotSym();
+    if (!active || !sym) { basisNow = sym ? null : { spotSym: null }; return; }
+    const key = active.sym + '|' + sym;
+    if (key !== basisKey) { basisKey = key; basisHist = []; }
+    const log = prices.get(sym);
+    const sx = log && log.last();
+    const fut = lastPrice(active.sym);
+    if (!sx || now - sx[0] > BASIS_STALE_MS || fut == null) { basisNow = { spotSym: sym, missing: true }; return; }
+    const b = E.basis({ fut, spot: sx[1], expiry: expiryMs(), ratePct: settings.ratePct, now });
+    basisNow = { spotSym: sym, b };
+    if (b && (!basisHist.length || now - basisHist[basisHist.length - 1][0] >= 1000)) {
+      basisHist.push([now, b.premium]);
+      while (basisHist.length && basisHist[0][0] < now - 3600000) basisHist.shift();
+    }
+  }
 
   // ---------- signal ----------
 
@@ -204,7 +239,9 @@ button.short{background:#ef5350;border-color:#ef5350;color:#fff;font-weight:700}
 label{display:flex;justify-content:space-between;align-items:center;margin:5px 0;gap:8px}
 input,select{font:inherit;color:#d1d4dc;background:#131722;border:1px solid #434651;border-radius:4px;padding:2px 4px;width:160px}
 canvas{display:block;width:100%;height:90px;background:#131722;border-radius:4px;margin:6px 0}
-.warn{color:#787b86;font-size:11px;margin-top:6px}`;
+.warn{color:#787b86;font-size:11px;margin-top:6px}
+.basis{background:#2a2e39;border-radius:6px;padding:5px 7px;margin:4px 0 6px}
+input[type=text]{width:180px}`;
 
   const HTML = `
 <div class="box" id="box">
@@ -220,6 +257,7 @@ canvas{display:block;width:100%;height:90px;background:#131722;border-radius:4px
       <div id="sub" class="small muted center"></div>
       <div id="dec" class="small center"></div>
       <table id="rules"></table>
+      <div id="basis" class="basis small"></div>
       <div class="small muted">Opened a position at your exchange? Log it here:</div>
       <div class="row"><button id="logL" class="long">+ LONG</button><button id="logS" class="short">+ SHORT</button></div>
       <div id="open"></div>
@@ -233,6 +271,9 @@ canvas{display:block;width:100%;height:90px;background:#131722;border-radius:4px
       <label>Take profit <input id="s-target" type="number" min="0" step="any"></label>
       <label>Taker fee % per side <input id="s-feePct" type="number" min="0" step="any"></label>
       <label>Max hold (bars, 0 = none) <input id="s-maxHold" type="number" min="0" step="1"></label>
+      <label>Spot symbol (basis) <input id="s-spotSym" type="text" placeholder="auto: chart symbol without .P"></label>
+      <label>Expiry (dated futures only) <input id="s-expiry" type="date"></label>
+      <label>Rate r, % per year <input id="s-ratePct" type="number" min="0" step="any"></label>
       <label>Setup for the signal <select id="s-rule">
         ${E.SETUPS.map((s) => `<option value="${s.id}">${s.label}</option>`).join('')}<option value="best">Best setup (auto)</option>
       </select></label>
@@ -343,7 +384,8 @@ canvas{display:block;width:100%;height:90px;background:#131722;border-radius:4px
   function onSetting(e) {
     const key = e.target.id.slice(2);
     let v = e.target.value;
-    if (key !== 'rule' && key !== 'unit') {
+    if (key === 'spotSym') v = v.trim().toUpperCase();
+    if (!TEXT_KEYS.includes(key)) {
       v = Number(v);
       if (!Number.isFinite(v) || v < 0) {
         e.target.value = settings[key];
@@ -404,10 +446,51 @@ canvas{display:block;width:100%;height:90px;background:#131722;border-radius:4px
     $('be').textContent = (be != null ? `With these stop, target and fees you need a ${pct(be)} win rate to break even. ` : '') +
       'Backtest: entry at the signal bar\'s close; if a bar touches both stop and target, the stop is counted. ' +
       'No slippage or funding. Not financial advice.';
+    renderBasis(now);
     renderOpen(now);
   }
 
   const fmtLeft = (s) => (s >= 3600 ? Math.floor(s / 3600) + 'h' : s >= 60 ? Math.floor(s / 60) + 'm' + String(s % 60).padStart(2, '0') + 's' : s + 's');
+
+  const signed = (x, d) => (x == null || !Number.isFinite(x) ? '–' : (x > 0 ? '+' : '') + (x * 100).toFixed(d) + '%');
+
+  function renderBasis(now) {
+    const el = $('basis');
+    const n = basisNow;
+    if (!active || !n) { el.innerHTML = ''; return; }
+    if (!n.spotSym) {
+      el.innerHTML = '<b>Basis</b> <span class="muted">Set the spot symbol in Settings to compare this chart with spot.</span>';
+      return;
+    }
+    if (n.missing || !n.b) {
+      el.innerHTML = `<b>Basis</b> <span class="muted">No live price for ${esc(n.spotSym)}. Add it to your TradingView watchlist, ` +
+        'or set the spot symbol in Settings.</span>';
+      return;
+    }
+    const b = n.b;
+    let html = `<b>Basis</b> ${esc(n.spotSym)} ${px(b.spot)} · futures ${px(b.fut)} · premium ` +
+      `<b class="${b.premium < 0 ? 'S' : 'L'}">${signed(b.premium, 3)}</b> (${b.diff > 0 ? '+' : ''}${px(b.diff)})`;
+    if (b.days != null) {
+      html += `<div>${b.days.toFixed(1)} days to expiry · annualized basis <b>${signed(b.annualized, 2)}</b> vs r ${settings.ratePct}%</div>` +
+        `<div>Fair value S × (1 + r × t/365) = ${pxl(b.fair)} · futures ${signed(b.mispricing, 3)} vs fair</div>` +
+        '<div class="muted">Above fair: cash-and-carry side (buy spot, short futures). Below: the reverse. Before fees.</div>';
+    } else if (settings.expiry) {
+      html += '<div class="notice">The expiry in Settings is in the past.</div>';
+    } else {
+      const xs = basisHist.map((h) => h[1]);
+      if (xs.length >= 30) {
+        const mean = xs.reduce((a, x) => a + x, 0) / xs.length;
+        const sd = Math.sqrt(xs.reduce((a, x) => a + (x - mean) * (x - mean), 0) / (xs.length - 1));
+        const mins = Math.round((now - basisHist[0][0]) / 60000);
+        html += `<div>Last ${mins || '<1'} min: avg ${signed(mean, 3)}, range ${signed(Math.min(...xs), 3)} to ${signed(Math.max(...xs), 3)}` +
+          (sd > 0 ? ` · now ${((b.premium - mean) / sd).toFixed(1)} sd from avg` : '') + '</div>';
+      } else {
+        html += '<div class="muted">Collecting the premium’s recent range…</div>';
+      }
+      html += '<div class="muted">Perpetual: no expiry, so funding (not shown) keeps it near spot. Set an expiry in Settings for a dated contract.</div>';
+    }
+    el.innerHTML = html;
+  }
 
   /** Open positions with live P/L, and the last few closed. Rebuilt only when they change, so buttons stay clickable. */
   function renderOpen(now) {
@@ -488,6 +571,7 @@ canvas{display:block;width:100%;height:90px;background:#131722;border-radius:4px
 
   function loop() {
     const now = Date.now();
+    sampleBasis(now);
     if (btDirty) {
       btDirty = false;
       bt = closed.length ? E.backtest(closed, cfg()) : null;

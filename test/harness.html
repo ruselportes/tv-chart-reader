@@ -49,6 +49,8 @@ sent the way hook.js sends them.</p>
     cur[2] = Math.max(cur[2], p); cur[3] = Math.min(cur[3], p); cur[4] = p;
     post({ type: 'bars', key, sym, res, bars: [cur.slice()] });
     post({ type: 'tick', src: 'du', sym, price: p, t: Date.now() });
+    // Spot quote for the basis block: about 0.03% below the perp, with noise.
+    post({ type: 'tick', src: 'qsd', sym: 'TEST:BTCUSDT', price: Math.round(p * (1 - 0.0003 + (Math.random() - 0.5) * 0.0002) * 10) / 10, t: Date.now() });
   }, 400);
 </script>
 </body>

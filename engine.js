@@ -384,6 +384,33 @@
     return t.call === t.side ? 'Followed the signal' : 'Against the signal';
   }
 
+  // ---------- basis (futures vs spot) ----------
+
+  /**
+   * Futures premium over spot, and for a dated contract the cost-of-carry view:
+   *   fair value F* = S × (1 + (r − d) × t / 365), with d = 0 for crypto;
+   *   annualized basis = (F / S − 1) × 365 / t  (the yield a cash-and-carry trade locks in, before fees).
+   * fut, spot: prices. expiry: ms timestamp or null (perpetual). ratePct: yearly rate r in %. now: ms.
+   */
+  function basis({ fut, spot, expiry, ratePct, now }) {
+    if (!(fut > 0) || !(spot > 0)) return null;
+    const out = { fut, spot, diff: fut - spot, premium: fut / spot - 1, days: null, annualized: null, fair: null, mispricing: null };
+    if (expiry && expiry > now) {
+      const days = (expiry - now) / 86400000;
+      out.days = days;
+      out.annualized = (out.premium * 365) / days;
+      out.fair = spot * (1 + ((ratePct || 0) / 100) * (days / 365));
+      out.mispricing = fut / out.fair - 1;
+    }
+    return out;
+  }
+
+  /** "OKX:BTCUSDT.P" -> "OKX:BTCUSDT": the usual spot symbol for a perpetual on TradingView. */
+  function spotSymbolFor(sym) {
+    if (typeof sym !== 'string') return null;
+    return /\.P$/i.test(sym) ? sym.slice(0, -2) : null;
+  }
+
   /** Chart timeframe ("1", "5", "60", "1S", "D", "W") in seconds, or null. */
   function resSeconds(res) {
     if (typeof res !== 'string') return null;
@@ -416,7 +443,7 @@
   const api = {
     SETUPS, MIN_TRADES, ALPHA, Z_BEST, zFor, ema, smc, rsi, indicators, signal, levels, netReturn, simulate, backtest, stats, range,
     verdict, bestSignal, breakEvenWinRate, tradePnl, closeTrade, summarize, VERDICT_TEXT, equityCurve, groupBy,
-    followKey, resSeconds, upperTail, PriceLog,
+    followKey, resSeconds, upperTail, PriceLog, basis, spotSymbolFor,
   };
   root.TVCR = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
