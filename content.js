@@ -249,6 +249,9 @@ label{display:flex;justify-content:space-between;align-items:center;margin:5px 0
 input,select{font:inherit;color:#d1d4dc;background:#131722;border:1px solid #434651;border-radius:4px;padding:2px 4px;width:160px}
 canvas{display:block;width:100%;height:90px;background:#131722;border-radius:4px;margin:6px 0}
 .warn{color:#787b86;font-size:11px;margin-top:6px}
+.hold{margin:2px 0 6px}
+.holdhead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.holdhead button{padding:1px 6px}
 .basis{background:#2a2e39;border-radius:6px;padding:5px 7px;margin:4px 0 6px}
 input[type=text]{width:180px}`;
 
@@ -266,6 +269,11 @@ input[type=text]{width:180px}`;
       <div id="sub" class="small muted center"></div>
       <div id="dec" class="small center"></div>
       <table id="rules"></table>
+      <div class="hold">
+        <div class="holdhead"><b>Hold-out check</b><button id="reveal" class="small"></button></div>
+        <div id="holdnote" class="small muted"></div>
+        <table id="holdout"></table>
+      </div>
       <div id="basis" class="basis small"></div>
       <div class="small muted">Opened a position at your exchange? Log it here:</div>
       <div class="row"><button id="logL" class="long">+ LONG</button><button id="logS" class="short">+ SHORT</button></div>
@@ -335,6 +343,10 @@ input[type=text]{width:180px}`;
     $('tabs').onclick = (e) => {
       const b = e.target.closest('[data-tab]');
       if (b) showTab(b.dataset.tab);
+    };
+    $('reveal').onclick = () => {
+      view.showLate = !view.showLate;
+      store.set({ view });
     };
     $('logL').onclick = () => logTrade('L');
     $('logS').onclick = () => logTrade('S');
@@ -457,11 +469,40 @@ input[type=text]{width:180px}`;
       'Backtest: entry at the signal bar\'s close; if a bar touches both stop and target, the stop is counted. ' +
       (cfg().fundingPct ? `Funding ${settings.fundingPct}% per 8 h is included (longs pay when positive). ` : 'No funding (not a perpetual chart). ') +
       'No slippage. Not financial advice.';
+    renderHoldout();
     renderBasis(now);
     renderOpen(now);
   }
 
   const fmtLeft = (s) => (s >= 3600 ? Math.floor(s / 3600) + 'h' : s >= 60 ? Math.floor(s / 60) + 'm' + String(s % 60).padStart(2, '0') + 's' : s + 's');
+
+  /**
+   * Earlier half vs later half of the history. The later half stays hidden until you ask, so you can tune
+   * settings on the earlier half without peeking at the check.
+   */
+  function renderHoldout() {
+    const show = !!view.showLate;
+    $('reveal').textContent = show ? 'Hide later half' : 'Show later half';
+    const any = bt && E.SETUPS.map((s) => bt[s.id]).find((r) => r && r.halves);
+    const split = any ? any.halves.split : null;
+    const when = split != null && closed[split]
+      ? new Date(closed[split].t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : null;
+    $('holdnote').textContent = when
+      ? `Split at ${when}. Tune your settings looking only at the earlier half, then show the later half once.`
+      : 'Waiting for bars.';
+    let rows = '<tr><th>Setup</th><th class="num">Earlier net</th><th class="num">Later net</th><th>Result</th></tr>';
+    for (const s of E.SETUPS) {
+      const h = bt && bt[s.id] && bt[s.id].halves;
+      if (!h) continue;
+      const cell = (st) => `${pct(st.mean, 3)} <span class="muted small">(${st.n})</span>`;
+      const res = !show ? '<span class="muted">hidden</span>'
+        : `<span class="${h.verdict === 'held up' ? 'L' : h.verdict === 'faded' ? 'S' : 'muted'}">${h.verdict}</span>`;
+      rows += `<tr><td>${s.label}</td><td class="num">${cell(h.early)}</td>` +
+        `<td class="num">${show ? cell(h.late) : '<span class="muted">●●●</span>'}</td><td class="small verdict">${res}</td></tr>`;
+    }
+    $('holdout').innerHTML = rows;
+  }
 
   const signed = (x, d) => (x == null || !Number.isFinite(x) ? '–' : (x > 0 ? '+' : '') + (x * 100).toFixed(d) + '%');
 

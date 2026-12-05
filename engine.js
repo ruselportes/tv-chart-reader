@@ -262,9 +262,31 @@
         i = r.j; // the next trade can start at the close of the exit bar
       }
       const gross = trades.length ? trades.reduce((a, t) => a + t.gross, 0) / trades.length : null;
-      out[s.id] = { trades, open, call: bars.length ? signal(s.id, bars, ind, bars.length - 1) : null, stats: stats(trades.map((t) => t.ret)), gross };
+      out[s.id] = {
+        trades, open, call: bars.length ? signal(s.id, bars, ind, bars.length - 1) : null,
+        stats: stats(trades.map((t) => t.ret)), gross, halves: halves(trades, bars.length),
+      };
     }
     return out;
+  }
+
+  // ---------- hold-out check ----------
+
+  const MIN_HALF = 15; // trades needed in each half before the check says anything
+
+  /**
+   * Splits a setup's trades at the middle bar: trades opened in the earlier half are where you tune settings,
+   * trades opened in the later half are the check. Returns { split, early, late, verdict }.
+   */
+  function halves(trades, nBars) {
+    const split = Math.floor(nBars / 2);
+    const early = stats(trades.filter((t) => t.i < split).map((t) => t.ret));
+    const late = stats(trades.filter((t) => t.i >= split).map((t) => t.ret));
+    let verdict;
+    if (early.n < MIN_HALF || late.n < MIN_HALF) verdict = 'too few trades';
+    else if (!(early.mean > 0)) verdict = 'no edge';
+    else verdict = late.mean > 0 ? 'held up' : 'faded';
+    return { split, early, late, verdict };
   }
 
   // ---------- statistics ----------
@@ -464,7 +486,7 @@
   }
 
   const api = {
-    SETUPS, MIN_TRADES, ALPHA, Z_BEST, zFor, ema, smc, rsi, indicators, signal, levels, netReturn, fundingPeriods, simulate, backtest, stats, range,
+    SETUPS, MIN_TRADES, MIN_HALF, halves, ALPHA, Z_BEST, zFor, ema, smc, rsi, indicators, signal, levels, netReturn, fundingPeriods, simulate, backtest, stats, range,
     verdict, bestSignal, breakEvenWinRate, tradePnl, closeTrade, summarize, VERDICT_TEXT, equityCurve, groupBy,
     followKey, resSeconds, upperTail, PriceLog, basis, spotSymbolFor,
   };

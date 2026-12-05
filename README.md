@@ -31,6 +31,21 @@ After you change the extension's files, click the reload icon on its card in `br
 
 Drag the title bar to move the panel. Click **–** to shrink it to one line with the signal and the countdown to the bar close.
 
+## Hold-out check
+
+Trying many settings on the same history and keeping the best one mostly finds luck. The **Hold-out check** table guards against that:
+
+- **Split.** The finished bars are cut in half by time. Each backtest trade belongs to the half where it opened.
+- **Earlier net.** Each setup's average net return per trade, with the trade count, on the earlier half. Tune your stop, target and other settings looking only at this column.
+- **Later net (hidden).** The same figure on the later half, which your tuning never saw. It stays hidden until you click **Show later half**. Show it once, when you are done tuning.
+- **Result.**
+  - *held up*: positive in both halves.
+  - *faded*: positive earlier, zero or negative later. This is the usual sign of tuning to luck.
+  - *no edge*: not positive even on the half you tuned on.
+  - *too few trades*: fewer than 15 trades in either half.
+
+If you go back and retune after looking at the later half, it is no longer an independent check. Scroll the chart back to load more history first: a longer history gives each half more trades.
+
 ## Basis (futures vs spot)
 
 Under the setups table, the **Basis** box compares the chart's futures price with spot:

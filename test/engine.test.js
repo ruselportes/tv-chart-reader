@@ -154,6 +154,22 @@ near(E.netReturn('S', 100, 98, 0), 0.02);
   near(E.breakEvenWinRate(cfg), 0.4 / 0.9);
 }
 
+// Hold-out halves: trades split by the bar they opened on.
+{
+  const mk = (i, ret) => ({ i, ret });
+  const win = [...Array(20)].map((_, k) => mk(k, 0.01));
+  const lose = [...Array(20)].map((_, k) => mk(50 + k, -0.01));
+  let h = E.halves(win.concat(lose), 100);
+  assert.strictEqual(h.split, 50);
+  assert.strictEqual(h.early.n, 20); assert.strictEqual(h.late.n, 20);
+  assert.strictEqual(h.verdict, 'faded');
+  h = E.halves(win.concat(win.map((t) => mk(t.i + 50, 0.01))), 100);
+  assert.strictEqual(h.verdict, 'held up');
+  h = E.halves(lose.map((t) => mk(t.i - 50, -0.01)).concat(win.map((t) => mk(t.i + 50, 0.01))), 100);
+  assert.strictEqual(h.verdict, 'no edge');
+  assert.strictEqual(E.halves(win.slice(0, 5), 100).verdict, 'too few trades');
+}
+
 // Stats and the one-sided test.
 {
   near(E.upperTail(0), 0.5, 1e-6);
