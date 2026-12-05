@@ -9,13 +9,13 @@
     { id: 'streak3', label: 'Fade 3-streak' },
     { id: 'ema', label: 'EMA 9/21 cross' },
     { id: 'breakout', label: '20-bar breakout' },
+    { id: 'volbreak', label: 'Volume breakout' },
     { id: 'rsi', label: 'RSI 14 reversal' },
   ];
   const MIN_TRADES = 30;
-  // Six setups are tested at once, so "beating fees" needs p below 0.05 / 6.
+  // All setups are tested at once, so "beating fees" needs p below 0.05 / (number of setups).
   const ALPHA = 0.05 / SETUPS.length;
-  const Z_ONE = 1.96;  // 95% range for one setup fixed in advance
-  const Z_BEST = 2.64; // 95% range split six ways, for picking the best of six
+  const VOL_MULT = 1.5; // volume breakout: the breakout bar's volume must exceed 1.5x its 20-bar average
 
   // ---------- indicators ----------
 
@@ -81,6 +81,19 @@
         if (i < n) return null;
         let hh = -Infinity, ll = Infinity;
         for (let j = i - n; j < i; j++) { hh = Math.max(hh, bars[j].h); ll = Math.min(ll, bars[j].l); }
+        return b.c > hh ? 'L' : b.c < ll ? 'S' : null;
+      }
+      case 'volbreak': {
+        const n = 20;
+        if (i < n || !(b.v > 0)) return null;
+        let hh = -Infinity, ll = Infinity, vol = 0;
+        for (let j = i - n; j < i; j++) {
+          hh = Math.max(hh, bars[j].h);
+          ll = Math.min(ll, bars[j].l);
+          if (!(bars[j].v >= 0)) return null; // no volume data on this chart
+          vol += bars[j].v;
+        }
+        if (!(b.v > VOL_MULT * (vol / n))) return null;
         return b.c > hh ? 'L' : b.c < ll ? 'S' : null;
       }
       case 'rsi': {
@@ -168,6 +181,18 @@
     const p = d * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
     return z >= 0 ? p : 1 - p;
   }
+
+  /** z with P(Z > z) = p, by bisection. */
+  function zFor(p) {
+    let lo = 0, hi = 10;
+    for (let k = 0; k < 100; k++) {
+      const mid = (lo + hi) / 2;
+      if (upperTail(mid) > p) lo = mid; else hi = mid;
+    }
+    return (lo + hi) / 2;
+  }
+  const Z_ONE = 1.96; // 95% range for one setup fixed in advance
+  const Z_BEST = zFor(0.025 / SETUPS.length); // 95% range split across all setups, for picking the best
 
   /** Mean, spread and a one-sided test that the true mean is above 0 (normal approximation, fine from 30 up). */
   function stats(xs) {
@@ -316,7 +341,7 @@
   }
 
   const api = {
-    SETUPS, MIN_TRADES, ALPHA, ema, rsi, indicators, signal, levels, netReturn, simulate, backtest, stats, range,
+    SETUPS, MIN_TRADES, ALPHA, Z_BEST, zFor, ema, rsi, indicators, signal, levels, netReturn, simulate, backtest, stats, range,
     verdict, bestSignal, breakEvenWinRate, tradePnl, closeTrade, summarize, VERDICT_TEXT, equityCurve, groupBy,
     followKey, resSeconds, upperTail, PriceLog,
   };

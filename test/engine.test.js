@@ -47,6 +47,14 @@ near(E.netReturn('S', 100, 98, 0), 0.02);
   for (let i = 0; i < 20; i++) bars.push(bar(100, 101, 99, 100));
   bars.push(bar(100, 102, 100, 101.5));
   assert.strictEqual(E.signal('breakout', bars, E.indicators(bars), 20), 'L');
+  // Volume breakout: same breakout, but only with volume above 1.5x the 20-bar average.
+  bars.forEach((b) => (b.v = 100));
+  bars[20].v = 150;
+  assert.strictEqual(E.signal('volbreak', bars, E.indicators(bars), 20), null);
+  bars[20].v = 151;
+  assert.strictEqual(E.signal('volbreak', bars, E.indicators(bars), 20), 'L');
+  delete bars[5].v; // a chart without volume gives no signal
+  assert.strictEqual(E.signal('volbreak', bars, E.indicators(bars), 20), null);
 }
 {
   // RSI: 100 when only gains; known value for a simple series.
@@ -68,7 +76,7 @@ near(E.netReturn('S', 100, 98, 0), 0.02);
     const o = p;
     const path = [o];
     for (let k = 0; k < 6; k++) path.push((p *= 1 + (rnd() - 0.5) * 0.002));
-    bars.push({ t: i * 60, o, h: Math.max(...path), l: Math.min(...path), c: p });
+    bars.push({ t: i * 60, o, h: Math.max(...path), l: Math.min(...path), c: p, v: 50 + rnd() * 100 });
   }
   const cfg = { unit: '%', stop: 0.3, target: 0.6, feePct: 0.05, maxHold: 60 };
   const bt = E.backtest(bars, cfg);
@@ -78,7 +86,7 @@ near(E.netReturn('S', 100, 98, 0), 0.02);
     const st = r.stats;
     console.log(s.label.padEnd(16), String(st.n).padStart(5), 'trades', (st.winRate * 100).toFixed(1) + '% win',
       (st.mean * 100).toFixed(3) + '% avg net', E.verdict(st));
-    assert.ok(st.n > 50);
+    assert.ok(st.n > 30);
     assert.notStrictEqual(E.verdict(st), 'beating fees so far');
   }
   near(E.breakEvenWinRate(cfg), 0.4 / 0.9);

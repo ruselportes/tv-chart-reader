@@ -9,7 +9,7 @@
 
   const DEFAULTS = { size: 100, unit: '%', stop: 0.3, target: 0.6, feePct: 0.05, maxHold: 60, rule: 'best' };
   const LABEL = Object.fromEntries(E.SETUPS.map((s) => [s.id, s.label]));
-  LABEL.best = 'Best of 6 (auto)';
+  LABEL.best = 'Best setup (auto)';
   const store = chrome.storage.local;
 
   let settings = { ...DEFAULTS };
@@ -49,7 +49,7 @@
     } else if (d.type === 'bars' && active && d.key === active.key && Array.isArray(d.bars)) {
       const before = closed.length ? closed[closed.length - 1].t : null;
       const first = closed.length ? closed[0].t : null;
-      for (const v of d.bars) bars.set(v[0], { t: v[0], o: v[1], h: v[2], l: v[3], c: v[4] });
+      for (const v of d.bars) bars.set(v[0], { t: v[0], o: v[1], h: v[2], l: v[3], c: v[4], v: v[5] });
       const all = [...bars.values()].sort((a, b) => a.t - b.t);
       closed = all.slice(0, -1);
       const last = closed.length ? closed[closed.length - 1].t : null;
@@ -234,7 +234,7 @@ canvas{display:block;width:100%;height:90px;background:#131722;border-radius:4px
       <label>Taker fee % per side <input id="s-feePct" type="number" min="0" step="any"></label>
       <label>Max hold (bars, 0 = none) <input id="s-maxHold" type="number" min="0" step="1"></label>
       <label>Setup for the signal <select id="s-rule">
-        ${E.SETUPS.map((s) => `<option value="${s.id}">${s.label}</option>`).join('')}<option value="best">Best of 6 (auto)</option>
+        ${E.SETUPS.map((s) => `<option value="${s.id}">${s.label}</option>`).join('')}<option value="best">Best setup (auto)</option>
       </select></label>
       <div class="warn">Use your exchange's real fee and your real stop and target, so the backtest and your trades are scored right.
         The backtest reruns on the chart's history whenever you change these. Tuning them until the history looks good

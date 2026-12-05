@@ -1,6 +1,6 @@
 # TV Chart Reader
 
-A browser extension (Brave, Chrome, Edge) for trading **crypto perpetual futures** with TradingView. It floats a small panel over your TradingView chart. The panel reads the chart's own bars, gives a **LONG** or **SHORT** signal with a stop and a target, and backtests six setups on the chart's history with your stop, target and fees. It tells you honestly whether any setup makes money after fees. **You trade yourself at your exchange**; log each position with **+ LONG** or **+ SHORT**, and the panel tracks your P/L.
+A browser extension (Brave, Chrome, Edge) for trading **crypto perpetual futures** with TradingView. It floats a small panel over your TradingView chart. The panel reads the chart's own bars, gives a **LONG** or **SHORT** signal with a stop and a target, and backtests seven setups on the chart's history with your stop, target and fees. It tells you honestly whether any setup makes money after fees. **You trade yourself at your exchange**; log each position with **+ LONG** or **+ SHORT**, and the panel tracks your P/L.
 
 It grew out of the Android app [eo-chart-reader](https://github.com/ruselportes/eo-chart-reader) and keeps its honest approach. It needs no Pine Script, so Pine's limits don't apply.
 
@@ -23,8 +23,8 @@ After you change the extension's files, click the reload icon on its card in `br
    - stop loss and take profit, in % of entry or in price points;
    - taker fee % per side (Binance and Bybit charge about 0.05% for most users);
    - max hold in bars, after which a backtest trade exits at the bar's close (0 = no limit);
-   - the setup for the signal, or *Best of 6 (auto)*.
-3. **Signals** shows the signal from the last finished bar, with its stop and target, and a table of all six setups: trades, win rate, average net return per trade, profit factor and verdict.
+   - the setup for the signal, or *Best setup (auto)*.
+3. **Signals** shows the signal from the last finished bar, with its stop and target, and a table of all seven setups: trades, win rate, average net return per trade, profit factor and verdict.
 4. When you open a position at your exchange, click **+ LONG** or **+ SHORT** at the same moment. The panel uses the live price as the entry and your stop and target, then closes the position when the price reaches one of them. **Close now** closes it at the live price. **Edit** sets your exchange's real entry and exit fills.
 5. **My trades** shows P/L, win rate, average per trade, profit factor, an honest verdict (needs 30+ trades), a running P/L chart, a breakdown (followed the signal, went against it, no signal; long or short; by asset), every trade, and a CSV export.
 
@@ -41,6 +41,7 @@ Each setup decides at the close of a finished bar. Settings are fixed on purpose
 | Fade 3-streak | three down bars in a row | three up bars in a row |
 | EMA 9/21 cross | EMA 9 crosses above EMA 21 | EMA 9 crosses below EMA 21 |
 | 20-bar breakout | close above the highest high of the previous 20 bars | close below the lowest low of the previous 20 bars |
+| Volume breakout | a 20-bar breakout up, on volume above 1.5× the previous 20 bars' average | a 20-bar breakout down, on volume above 1.5× the previous 20 bars' average |
 | RSI 14 reversal | RSI 14 crosses back up through 30 | RSI 14 crosses back down through 70 |
 
 ## How it judges
@@ -53,8 +54,8 @@ Each setup decides at the close of a finished bar. Settings are fixed on purpose
   - **Fees.** The taker fee is paid on entry and exit.
 - **Verdicts.**
   - Under 30 trades, a setup shows *too few trades*.
-  - *Beating fees so far* needs the average net return to be above zero with p below 0.05 / 6. That bar is corrected for testing six setups at once.
-- **TAKE or SKIP.** The signal shows TAKE only when the setup's whole 95% range for the average net return is above zero. The range is wider for *Best of 6*, because picking the best of six needs a wider one. Otherwise the panel says SKIP, with the reason.
+  - *Beating fees so far* needs the average net return to be above zero with p below 0.05 / 7. That bar is corrected for testing seven setups at once.
+- **TAKE or SKIP.** The signal shows TAKE only when the setup's whole 95% range for the average net return is above zero. The range is wider for *Best setup*, because picking the best of seven needs a wider one. Otherwise the panel says SKIP, with the reason.
 - **Break-even win rate.** With a % stop and target, the panel shows the win rate needed to break even after fees. For example, a 0.3% stop, 0.6% target and 0.05% fee need 44.4%.
 
 ## Limits
