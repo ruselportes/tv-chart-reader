@@ -70,15 +70,18 @@ Each setup decides at the close of a finished bar. Settings are fixed on purpose
 | SMC CHoCH | close above the last swing high while structure is bearish (reversal) | close below the last swing low while structure is bullish |
 | SMC FVG retest | price dips back into the last bullish fair value gap and closes above the gap's bottom | price rises back into the last bearish fair value gap and closes below the gap's top |
 | SMC liquidity sweep | the bar's low takes out the last swing low but closes back above it | the bar's high takes out the last swing high but closes back below it |
-| SMC order block sweep | a bar wicks below a bullish order block and closes back above the block's low | a bar wicks above a bearish order block and closes back below the block's high |
+| SMC order block at POC | a bullish break of structure, then price trades back to the top of an order block that holds the volume profile's busiest price (limit entry at the block's top) | the mirror: a bearish break, limit at the block's bottom |
 
 SMC definitions, kept strict so they can be tested without hindsight:
 
 - **Swing high or low.** A bar whose high (low) beats the 3 bars on each side. It is known only 3 bars later, and the backtest only uses it from then on.
 - **Fair value gap (FVG).** A three-bar imbalance: bar 3's low is above bar 1's high (bullish), or bar 3's high is below bar 1's low (bearish). A gap counts for 30 bars. The first bar that comes back into the gap uses it up, whether or not that bar gives a signal.
 - **One use per level.** Each swing level is used once, by a break or a sweep. A bar that takes out both the last swing high and the last swing low gives no structure signal.
-- **Order block.** After a break of structure up, the last down candle within 10 bars before the break is a bullish block (its high-to-low range); after a break down, the last up candle is a bearish block. A block lasts 100 bars. A close through the block without the reclaim drops it. Each block signals once.
-- **Order block stop and target.** This setup ignores the % stop and target. The stop is 0.05% beyond the sweep wick; the target is *Order block target (× stop)* times the distance from the entry to the stop (default 3). Volume profile (POC) is not part of the rule.
+- **Trend bias.** The direction of the last structure break (BOS or CHoCH) is the bias: an up break gives only longs, a down break only shorts.
+- **Volume profile.** At the break, the range runs from the swing that started the leg (LL for longs, HH for shorts) to the leg's extreme so far. Each bar's volume is spread across 24 price rows over its high-low; the row with most volume is the POC (the white line of a Fixed Range Volume Profile). Needs volume on the chart.
+- **Order block.** The most recent opposite candle in the leg (a down candle for longs) whose high-low overlaps the POC row.
+- **Entry, stop, target.** A limit order at the block's top (bottom for shorts), valid 100 bars. It is cancelled if a bar closes through the block, or price reaches the target first. The stop is *Order block stop (price points)* from the entry (default 500; set it for your symbol, since 500 points means very different things on BTC and a cheap coin). The target is the leg's extreme, the previous HH for longs or LL for shorts. If the fill bar also touches the stop, the stop is counted.
+- **Live signal.** It appears on the bar where the limit fills, so it is the fill, not an advance warning.
 
 ## How it judges
 

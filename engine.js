@@ -12,7 +12,7 @@
     { id: 'smc_choch', label: 'SMC CHoCH' },
     { id: 'smc_fvg', label: 'SMC FVG retest' },
     { id: 'smc_sweep', label: 'SMC liquidity sweep' },
-    { id: 'smc_ob', label: 'SMC order block sweep' },
+    { id: 'smc_ob', label: 'SMC order block at POC' },
   ];
   const MIN_TRADES = 30;
   // All setups are tested at once, so "beating fees" needs p below 0.05 / (number of setups).
@@ -54,9 +54,45 @@
 
   const SWING = 3;    // a swing high/low needs 3 lower highs (higher lows) on each side; confirmed 3 bars later
   const FVG_LIFE = 30; // a fair value gap not revisited within 30 bars is dropped
-const OB_BACK = 10;  // an order block is the last opposite candle within 10 bars before the structure break
-const OB_LIFE = 100; // an order block not swept within 100 bars is dropped
-const OB_BUFFER = 0.0005; // stop sits 0.05% beyond the sweep wick
+const OB_LIFE = 100;  // a pending order block entry is cancelled after 100 bars
+  const VP_ROWS = 24;   // rows of the volume profile
+
+  /**
+   * Order block on the volume profile's point of control (POC). At a structure break on bar i (bullish when
+   * `up`), the range is the swing that started the leg (LL for up, HH for down) to the leg's extreme so far.
+   * Volume of every bar in that range is spread over VP_ROWS price rows; the busiest row is the POC. The block
+   * is the most recent opposite candle in the leg whose high-low overlaps the POC row. Entry is a limit at
+   * the block's top (bottom for shorts); the target is the leg's extreme (previous HH / LL).
+   */
+  function obAt(bars, i, up, swing) {
+    if (!swing) return null;
+    const from = swing.idx;
+    let top = -Infinity, bot = Infinity;
+    for (let k = from; k <= i; k++) { top = Math.max(top, bars[k].h); bot = Math.min(bot, bars[k].l); }
+    if (!(top > bot)) return null;
+    const rh = (top - bot) / VP_ROWS, rows = new Array(VP_ROWS).fill(0);
+    for (let k = from; k <= i; k++) {
+      const b = bars[k];
+      if (!(b.v > 0)) return null; // no volume data on this chart
+      const span = b.h - b.l;
+      for (let r = 0; r < VP_ROWS; r++) {
+        const lo = bot + r * rh, hi = lo + rh;
+        const ov = span > 0 ? Math.min(hi, b.h) - Math.max(lo, b.l) : (b.l >= lo && b.l < hi ? 1 : 0);
+        if (ov > 0) rows[r] += span > 0 ? (b.v * ov) / span : b.v;
+      }
+    }
+    let best = 0;
+    for (let r = 1; r < VP_ROWS; r++) if (rows[r] > rows[best]) best = r;
+    const pLo = bot + best * rh, pHi = pLo + rh;
+    for (let k = i - 1; k >= from; k--) {
+      const b = bars[k];
+      if (up ? !(b.c < b.o) : !(b.c > b.o)) continue;
+      if (b.h < pLo || b.l > pHi) continue;
+      return up ? { side: 'L', lo: b.l, hi: b.h, entry: b.h, target: top, born: i }
+        : { side: 'S', lo: b.l, hi: b.h, entry: b.l, target: bot, born: i };
+    }
+    return null;
+  }
 
   /**
    * Smart Money Concepts, in one forward pass that only uses bars up to each index (no look-ahead):
@@ -65,23 +101,15 @@ const OB_BUFFER = 0.0005; // stop sits 0.05% beyond the sweep wick
    *  - CHoCH: a close beyond the last swing against the current structure (reversal);
    *  - liquidity sweep: a wick beyond the last swing that closes back inside it;
    *  - FVG retest: price comes back into the last fair value gap (3-bar imbalance) and closes on its far side.
-   *  - order block sweep: after a structure break, the last opposite candle (within 10 bars before it) is the block;
-   *    a later bar that wicks through the block's far edge and closes back on its side signals, with the wick as
-   *    the structural stop. A close through the block without that reclaim drops it.
+   *  - order block entry: a block on the volume profile's POC after a break (see obAt); obFill marks the bar where its limit fills.
    * Each swing level is used once (by a break or a sweep). Returns arrays of 'L' / 'S' / null.
    */
   function smc(bars) {
     const n = bars.length;
     const bos = new Array(n).fill(null), choch = new Array(n).fill(null);
     const sweep = new Array(n).fill(null), fvg = new Array(n).fill(null);
-    const ob = new Array(n).fill(null), obStop = new Array(n).fill(null);
-    let bullOBs = [], bearOBs = []; // { lo, hi, born }
-    const newBlock = (i, down) => { // last down (up) candle within OB_BACK bars before bar i
-      for (let k = i - 1; k >= Math.max(0, i - OB_BACK); k--) {
-        if (down ? bars[k].c < bars[k].o : bars[k].c > bars[k].o) return { lo: bars[k].l, hi: bars[k].h, born: i };
-      }
-      return null;
-    };
+    const obFill = new Array(n).fill(null); // { side, entry, target }: a pending order block entry filled on this bar
+    let pending = [];                       // { side, lo, hi, entry, target, born }
     let hi = null, lo = null; // { price, used }
     let trend = 0;            // 1 = bullish structure, -1 = bearish, 0 = unknown
     let bullGap = null, bearGap = null; // { top, bottom, born }
@@ -96,8 +124,8 @@ const OB_BUFFER = 0.0005; // stop sits 0.05% beyond the sweep wick
           if (k < p ? bars[k].h >= bars[p].h : bars[k].h > bars[p].h) isHi = false;
           if (k < p ? bars[k].l <= bars[p].l : bars[k].l < bars[p].l) isLo = false;
         }
-        if (isHi) hi = { price: bars[p].h, used: false };
-        if (isLo) lo = { price: bars[p].l, used: false };
+        if (isHi) hi = { price: bars[p].h, used: false, idx: p };
+        if (isLo) lo = { price: bars[p].l, used: false, idx: p };
       }
       // Fair value gap retest (gaps from earlier bars only).
       if (bullGap && i - bullGap.born > FVG_LIFE) bullGap = null;
@@ -114,16 +142,15 @@ const OB_BUFFER = 0.0005; // stop sits 0.05% beyond the sweep wick
         if (b.l > bars[i - 2].h) bullGap = { top: b.l, bottom: bars[i - 2].h, born: i };
         if (b.h < bars[i - 2].l) bearGap = { top: bars[i - 2].l, bottom: b.h, born: i };
       }
-      // Order block sweep: wick through the block's far edge, close back on the block's side. A close
-      // through the block without reclaiming it kills the block.
-      bullOBs = bullOBs.filter((z) => i - z.born <= OB_LIFE && b.c >= z.lo);
-      bearOBs = bearOBs.filter((z) => i - z.born <= OB_LIFE && b.c <= z.hi);
+      // Pending order block entries: a limit at the block's near edge fills when price trades back to it.
       {
-        const zl = bullOBs.findLast((z) => b.l < z.lo);
-        const zs = bearOBs.findLast((z) => b.h > z.hi);
-        if (zl && !zs) { ob[i] = 'L'; obStop[i] = b.l * (1 - OB_BUFFER); bullOBs = bullOBs.filter((z) => z !== zl); }
-        else if (zs && !zl) { ob[i] = 'S'; obStop[i] = b.h * (1 + OB_BUFFER); bearOBs = bearOBs.filter((z) => z !== zs); }
-        else if (zl && zs) { bullOBs = bullOBs.filter((z) => z !== zl); bearOBs = bearOBs.filter((z) => z !== zs); }
+        const fl = pending.filter((z) => z.side === 'L' && b.l <= z.entry);
+        const fs = pending.filter((z) => z.side === 'S' && b.h >= z.entry);
+        if (fl.length && !fs.length) obFill[i] = { side: 'L', entry: fl[fl.length - 1].entry, target: fl[fl.length - 1].target };
+        else if (fs.length && !fl.length) obFill[i] = { side: 'S', entry: fs[fs.length - 1].entry, target: fs[fs.length - 1].target };
+        // Filled blocks are used. Others die when too old, when price already reached the target, or when a bar closes through the block.
+        pending = pending.filter((z) => !fl.includes(z) && !fs.includes(z) && i - z.born <= OB_LIFE
+          && (z.side === 'L' ? b.h < z.target && b.c >= z.lo : b.l > z.target && b.c <= z.hi));
       }
       // Structure breaks and sweeps of the last swing levels.
       if (hi && !hi.used && lo && !lo.used && b.h > hi.price && b.l < lo.price) {
@@ -135,7 +162,7 @@ const OB_BUFFER = 0.0005; // stop sits 0.05% beyond the sweep wick
           hi.used = true;
           if (trend < 0) choch[i] = 'L'; else bos[i] = 'L';
           trend = 1;
-          { const z = newBlock(i, true); if (z) bullOBs.push(z); }
+          { const z = obAt(bars, i, true, lo); if (z) pending.push(z); }
         } else if (b.h > hi.price) {
           hi.used = true;
           sweep[i] = 'S';
@@ -146,14 +173,14 @@ const OB_BUFFER = 0.0005; // stop sits 0.05% beyond the sweep wick
           lo.used = true;
           if (trend > 0) choch[i] = 'S'; else bos[i] = 'S';
           trend = -1;
-          { const z = newBlock(i, false); if (z) bearOBs.push(z); }
+          { const z = obAt(bars, i, false, hi); if (z) pending.push(z); }
         } else if (b.l < lo.price) {
           lo.used = true;
           sweep[i] = sweep[i] ? null : 'L'; // swept both sides in one bar: no signal
         }
       }
     }
-    return { bos, choch, sweep, fvg, ob, obStop };
+    return { bos, choch, sweep, fvg, obFill };
   }
 
   function indicators(bars) {
@@ -197,7 +224,7 @@ const OB_BUFFER = 0.0005; // stop sits 0.05% beyond the sweep wick
       case 'smc_choch': return ind.smc.choch[i];
       case 'smc_fvg': return ind.smc.fvg[i];
       case 'smc_sweep': return ind.smc.sweep[i];
-      case 'smc_ob': return ind.smc.ob[i];
+      case 'smc_ob': return ind.smc.obFill[i] ? ind.smc.obFill[i].side : null;
       case 'rsi': {
         const r0 = ind.rsi14[i - 1], r1 = ind.rsi14[i];
         if (r0 == null) return null;
@@ -239,18 +266,19 @@ const OB_BUFFER = 0.0005; // stop sits 0.05% beyond the sweep wick
   }
 
   /**
-   * Stop and target for a signal. The order block setup uses a structural stop beyond the sweep wick and a
-   * target of cfg.rr times that distance; every other setup uses the % / points stop and target.
+   * Entry, stop and target for a signal. The order block setup enters at its limit price (the block's top),
+   * stops cfg.obStop price points away and targets the previous HH / LL; every other setup enters at the
+   * bar's close with the % / points stop and target.
    */
   function levelsFor(id, bars, ind, i, side, cfg) {
-    const entry = bars[i].c;
     if (id === 'smc_ob') {
-      const stop = ind.smc.obStop[i];
-      const risk = stop == null ? 0 : (side === 'L' ? entry - stop : stop - entry);
-      if (risk > 0) return { stop, target: entry + (side === 'L' ? 1 : -1) * risk * (cfg.rr > 0 ? cfg.rr : 3) };
-      return null; // sweep bar closed beyond its own stop: no valid trade
+      const f = ind.smc.obFill[i];
+      if (!f || !(cfg.obStop > 0)) return null;
+      const dir = side === 'L' ? 1 : -1;
+      if (!(dir * (f.target - f.entry) > 0)) return null;
+      return { entry: f.entry, stop: f.entry - dir * cfg.obStop, target: f.target };
     }
-    return levels(entry, side, cfg);
+    return levels(bars[i].c, side, cfg);
   }
 
   /**
@@ -260,9 +288,11 @@ const OB_BUFFER = 0.0005; // stop sits 0.05% beyond the sweep wick
    * Returns { j, exit, reason } or null if still open.
    */
   function simulate(bars, i, side, cfg) {
-    const entry = bars[i].c;
+    const entry = cfg.fixed && cfg.fixed.entry != null ? cfg.fixed.entry : bars[i].c;
     const { stop, target } = levels(entry, side, cfg);
     const long = side === 'L';
+    // A limit fill inside bar i: the stop on that same bar counts (order inside the bar is unknown), the target does not.
+    if (cfg.fixed && cfg.fixed.entry != null && stop != null && (long ? bars[i].l <= stop : bars[i].h >= stop)) return { j: i, exit: stop, reason: 'stop' };
     for (let j = i + 1; j < bars.length; j++) {
       const b = bars[j];
       if (stop != null) {
@@ -292,20 +322,21 @@ const OB_BUFFER = 0.0005; // stop sits 0.05% beyond the sweep wick
         if (!lv) { i++; continue; }
         const r = simulate(bars, i, side, { ...cfg, fixed: lv });
         if (!r) {
-          open = { i, side, entry: bars[i].c, ...lv };
+          open = { i, side, ...lv, entry: lv.entry != null ? lv.entry : bars[i].c };
           break;
         }
         // Bar times are bar opens (s). Entry is at bar i's close; a stop or target exit is placed mid-bar j,
         // a time exit at bar j's close.
+        const entry = lv.entry != null ? lv.entry : bars[i].c;
         const barSec = cfg.barSec || 60;
         const inMs = (bars[i].t + barSec) * 1000;
         const outMs = (bars[r.j].t + (r.reason === 'time' ? barSec : barSec / 2)) * 1000;
         const periods = cfg.fundingPct ? fundingPeriods(inMs, outMs) : 0;
         const dir = side === 'L' ? 1 : -1;
-        trades.push({ i, j: r.j, side, entry: bars[i].c, exit: r.exit, reason: r.reason, periods,
-          gross: (dir * (r.exit - bars[i].c)) / bars[i].c, // price move only, before fees and funding
-          ret: netReturn(side, bars[i].c, r.exit, cfg.feePct, cfg.fundingPct || 0, periods) });
-        i = r.j; // the next trade can start at the close of the exit bar
+        trades.push({ i, j: r.j, side, entry: entry, exit: r.exit, reason: r.reason, periods,
+          gross: (dir * (r.exit - entry)) / entry, // price move only, before fees and funding
+          ret: netReturn(side, entry, r.exit, cfg.feePct, cfg.fundingPct || 0, periods) });
+        i = Math.max(r.j, i + 1); // the next trade can start at the close of the exit bar
       }
       const gross = trades.length ? trades.reduce((a, t) => a + t.gross, 0) / trades.length : null;
       out[s.id] = {

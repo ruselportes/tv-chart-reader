@@ -7,7 +7,7 @@
   window.__tvcrPanel = true;
   const E = globalThis.TVCR;
 
-  const DEFAULTS = { size: 100, unit: '%', stop: 0.3, target: 0.6, feePct: 0.05, maxHold: 60, rule: 'best', spotSym: '', expiry: '', ratePct: 5, fundingPct: 0.01, rr: 3 };
+  const DEFAULTS = { size: 100, unit: '%', stop: 0.3, target: 0.6, feePct: 0.05, maxHold: 60, rule: 'best', spotSym: '', expiry: '', ratePct: 5, fundingPct: 0.01, obStop: 500 };
   const TEXT_KEYS = ['rule', 'unit', 'spotSym', 'expiry'];
   const LABEL = Object.fromEntries(E.SETUPS.map((s) => [s.id, s.label]));
   LABEL.best = 'Best setup (auto)';
@@ -37,7 +37,7 @@
 
   function cfg() {
     return {
-      rr: settings.rr, unit: settings.unit, stop: settings.stop, target: settings.target, feePct: settings.feePct, maxHold: settings.maxHold,
+      obStop: settings.obStop, unit: settings.unit, stop: settings.stop, target: settings.target, feePct: settings.feePct, maxHold: settings.maxHold,
       fundingPct: active && isPerp(active.sym) ? settings.fundingPct : 0,
       barSec: (active && E.resSeconds(active.res)) || 60,
     };
@@ -286,7 +286,7 @@ input[type=text]{width:180px}`;
       <label>Stop and target in <select id="s-unit"><option value="%">% of entry</option><option value="pts">price points</option></select></label>
       <label>Stop loss <input id="s-stop" type="number" min="0" step="any"></label>
       <label>Take profit <input id="s-target" type="number" min="0" step="any"></label>
-      <label title="Order block setup only: its stop is just beyond the sweep wick; the target is this many times the stop distance.">Order block target (× stop) <input id="s-rr" type="number" min="0.5" step="any"></label>
+      <label title="Order block setup only: stop distance from its entry, in price points. Target is the previous HH / LL.">Order block stop (price points) <input id="s-obStop" type="number" min="0" step="any"></label>
       <label>Taker fee % per side <input id="s-feePct" type="number" min="0" step="any"></label>
       <label title="Positive: longs pay, shorts receive. Charged at 00:00, 08:00 and 16:00 UTC. Perpetual (.P) charts only.">Funding % per 8 h (perps) <input id="s-fundingPct" type="number" step="any"></label>
       <label>Max hold (bars, 0 = none) <input id="s-maxHold" type="number" min="0" step="1"></label>
