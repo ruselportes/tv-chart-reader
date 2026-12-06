@@ -212,4 +212,22 @@ assert.strictEqual(E.resSeconds('1S'), 1);
 assert.strictEqual(E.resSeconds('D'), 86400);
 assert.strictEqual(E.resSeconds('240'), 14400);
 
+// Order block sweep: a bullish break makes a block from the last down candle; a later wick below it that closes back above signals.
+{
+  const B = (o, h, l, c) => ({ t: 0, o, h, l, c, v: 1 });
+  const bars = [
+    B(100, 101, 99, 100), B(100, 103, 100, 102), B(102, 106, 101, 105), B(105, 110, 104, 108),
+    B(108, 107, 103, 104), B(104, 106, 102, 103), B(103, 105, 101, 102),
+    B(102, 104, 100, 101),   // 7: down candle = block [100, 104]
+    B(101, 114, 101, 113),   // 8: closes above the swing high 110: break, block formed
+    B(113, 115, 111, 114), B(114, 114, 108, 109),
+    B(109, 110, 98, 102),    // 11: wick to 98 below the block's low 100, closes 102 back above it
+  ];
+  const sm = E.smc(bars);
+  assert.strictEqual(sm.ob[11], 'L');
+  assert.ok(Math.abs(sm.obStop[11] - 98 * (1 - 0.0005)) < 1e-9);
+  const lv = E.levelsFor('smc_ob', bars, E.indicators(bars), 11, 'L', { rr: 3 });
+  assert.ok(Math.abs((lv.target - 102) - 3 * (102 - lv.stop)) < 1e-9);
+  assert.strictEqual(sm.ob.slice(0, 11).filter(Boolean).length, 0);
+}
 console.log('all engine tests passed');

@@ -12,6 +12,7 @@
     { id: 'smc_choch', label: 'SMC CHoCH' },
     { id: 'smc_fvg', label: 'SMC FVG retest' },
     { id: 'smc_sweep', label: 'SMC liquidity sweep' },
+    { id: 'smc_ob', label: 'SMC order block sweep' },
   ];
   const MIN_TRADES = 30;
   // All setups are tested at once, so "beating fees" needs p below 0.05 / (number of setups).
@@ -53,6 +54,9 @@
 
   const SWING = 3;    // a swing high/low needs 3 lower highs (higher lows) on each side; confirmed 3 bars later
   const FVG_LIFE = 30; // a fair value gap not revisited within 30 bars is dropped
+const OB_BACK = 10;  // an order block is the last opposite candle within 10 bars before the structure break
+const OB_LIFE = 100; // an order block not swept within 100 bars is dropped
+const OB_BUFFER = 0.0005; // stop sits 0.05% beyond the sweep wick
 
   /**
    * Smart Money Concepts, in one forward pass that only uses bars up to each index (no look-ahead):
@@ -61,12 +65,23 @@
    *  - CHoCH: a close beyond the last swing against the current structure (reversal);
    *  - liquidity sweep: a wick beyond the last swing that closes back inside it;
    *  - FVG retest: price comes back into the last fair value gap (3-bar imbalance) and closes on its far side.
+   *  - order block sweep: after a structure break, the last opposite candle (within 10 bars before it) is the block;
+   *    a later bar that wicks through the block's far edge and closes back on its side signals, with the wick as
+   *    the structural stop. A close through the block without that reclaim drops it.
    * Each swing level is used once (by a break or a sweep). Returns arrays of 'L' / 'S' / null.
    */
   function smc(bars) {
     const n = bars.length;
     const bos = new Array(n).fill(null), choch = new Array(n).fill(null);
     const sweep = new Array(n).fill(null), fvg = new Array(n).fill(null);
+    const ob = new Array(n).fill(null), obStop = new Array(n).fill(null);
+    let bullOBs = [], bearOBs = []; // { lo, hi, born }
+    const newBlock = (i, down) => { // last down (up) candle within OB_BACK bars before bar i
+      for (let k = i - 1; k >= Math.max(0, i - OB_BACK); k--) {
+        if (down ? bars[k].c < bars[k].o : bars[k].c > bars[k].o) return { lo: bars[k].l, hi: bars[k].h, born: i };
+      }
+      return null;
+    };
     let hi = null, lo = null; // { price, used }
     let trend = 0;            // 1 = bullish structure, -1 = bearish, 0 = unknown
     let bullGap = null, bearGap = null; // { top, bottom, born }
@@ -99,6 +114,17 @@
         if (b.l > bars[i - 2].h) bullGap = { top: b.l, bottom: bars[i - 2].h, born: i };
         if (b.h < bars[i - 2].l) bearGap = { top: bars[i - 2].l, bottom: b.h, born: i };
       }
+      // Order block sweep: wick through the block's far edge, close back on the block's side. A close
+      // through the block without reclaiming it kills the block.
+      bullOBs = bullOBs.filter((z) => i - z.born <= OB_LIFE && b.c >= z.lo);
+      bearOBs = bearOBs.filter((z) => i - z.born <= OB_LIFE && b.c <= z.hi);
+      {
+        const zl = bullOBs.findLast((z) => b.l < z.lo);
+        const zs = bearOBs.findLast((z) => b.h > z.hi);
+        if (zl && !zs) { ob[i] = 'L'; obStop[i] = b.l * (1 - OB_BUFFER); bullOBs = bullOBs.filter((z) => z !== zl); }
+        else if (zs && !zl) { ob[i] = 'S'; obStop[i] = b.h * (1 + OB_BUFFER); bearOBs = bearOBs.filter((z) => z !== zs); }
+        else if (zl && zs) { bullOBs = bullOBs.filter((z) => z !== zl); bearOBs = bearOBs.filter((z) => z !== zs); }
+      }
       // Structure breaks and sweeps of the last swing levels.
       if (hi && !hi.used && lo && !lo.used && b.h > hi.price && b.l < lo.price) {
         hi.used = lo.used = true; // one bar took out both sides: no structure signal from it
@@ -109,6 +135,7 @@
           hi.used = true;
           if (trend < 0) choch[i] = 'L'; else bos[i] = 'L';
           trend = 1;
+          { const z = newBlock(i, true); if (z) bullOBs.push(z); }
         } else if (b.h > hi.price) {
           hi.used = true;
           sweep[i] = 'S';
@@ -119,13 +146,14 @@
           lo.used = true;
           if (trend > 0) choch[i] = 'S'; else bos[i] = 'S';
           trend = -1;
+          { const z = newBlock(i, false); if (z) bearOBs.push(z); }
         } else if (b.l < lo.price) {
           lo.used = true;
           sweep[i] = sweep[i] ? null : 'L'; // swept both sides in one bar: no signal
         }
       }
     }
-    return { bos, choch, sweep, fvg };
+    return { bos, choch, sweep, fvg, ob, obStop };
   }
 
   function indicators(bars) {
@@ -169,6 +197,7 @@
       case 'smc_choch': return ind.smc.choch[i];
       case 'smc_fvg': return ind.smc.fvg[i];
       case 'smc_sweep': return ind.smc.sweep[i];
+      case 'smc_ob': return ind.smc.ob[i];
       case 'rsi': {
         const r0 = ind.rsi14[i - 1], r1 = ind.rsi14[i];
         if (r0 == null) return null;
@@ -184,6 +213,7 @@
 
   /** Stop and target prices for an entry. cfg: { unit: '%' | 'pts', stop, target } (0 = none). */
   function levels(entry, side, cfg) {
+    if (cfg.fixed) return { stop: cfg.fixed.stop, target: cfg.fixed.target };
     const dist = (x) => (!(x > 0) ? null : cfg.unit === 'pts' ? x : (entry * x) / 100);
     const sd = dist(cfg.stop), td = dist(cfg.target);
     const dir = side === 'L' ? 1 : -1;
@@ -206,6 +236,21 @@
   function netReturn(side, entry, exit, feePct, fundingPct = 0, periods = 0) {
     const dir = side === 'L' ? 1 : -1;
     return (dir * (exit - entry)) / entry - (feePct / 100) * (1 + exit / entry) - (dir * (fundingPct / 100) * periods);
+  }
+
+  /**
+   * Stop and target for a signal. The order block setup uses a structural stop beyond the sweep wick and a
+   * target of cfg.rr times that distance; every other setup uses the % / points stop and target.
+   */
+  function levelsFor(id, bars, ind, i, side, cfg) {
+    const entry = bars[i].c;
+    if (id === 'smc_ob') {
+      const stop = ind.smc.obStop[i];
+      const risk = stop == null ? 0 : (side === 'L' ? entry - stop : stop - entry);
+      if (risk > 0) return { stop, target: entry + (side === 'L' ? 1 : -1) * risk * (cfg.rr > 0 ? cfg.rr : 3) };
+      return null; // sweep bar closed beyond its own stop: no valid trade
+    }
+    return levels(entry, side, cfg);
   }
 
   /**
@@ -243,10 +288,11 @@
       let i = 0;
       while (i < bars.length) {
         const side = signal(s.id, bars, ind, i);
-        if (!side) { i++; continue; }
-        const r = simulate(bars, i, side, cfg);
+        const lv = side ? levelsFor(s.id, bars, ind, i, side, cfg) : null;
+        if (!lv) { i++; continue; }
+        const r = simulate(bars, i, side, { ...cfg, fixed: lv });
         if (!r) {
-          open = { i, side, entry: bars[i].c, ...levels(bars[i].c, side, cfg) };
+          open = { i, side, entry: bars[i].c, ...lv };
           break;
         }
         // Bar times are bar opens (s). Entry is at bar i's close; a stop or target exit is placed mid-bar j,
@@ -264,6 +310,8 @@
       const gross = trades.length ? trades.reduce((a, t) => a + t.gross, 0) / trades.length : null;
       out[s.id] = {
         trades, open, call: bars.length ? signal(s.id, bars, ind, bars.length - 1) : null,
+        callLevels: bars.length && signal(s.id, bars, ind, bars.length - 1)
+          ? levelsFor(s.id, bars, ind, bars.length - 1, signal(s.id, bars, ind, bars.length - 1), cfg) : null,
         stats: stats(trades.map((t) => t.ret)), gross, halves: halves(trades, bars.length),
       };
     }
@@ -361,7 +409,7 @@
       else if (low > 0) { decision = 'TAKE'; reason = 'whole range above zero after fees'; }
       else if (high < 0) reason = 'losing on this chart';
       else reason = 'not proven';
-      const sig = { setup: s.id, side: r.call, n: st.n, mean: st.mean, low, high, decision, reason };
+      const sig = { setup: s.id, side: r.call, n: st.n, mean: st.mean, low, high, decision, reason, levels: r.callLevels };
       if (!best || (low == null ? -Infinity : low) > (best.low == null ? -Infinity : best.low)) best = sig;
     }
     return best;
@@ -486,7 +534,7 @@
   }
 
   const api = {
-    SETUPS, MIN_TRADES, MIN_HALF, halves, ALPHA, Z_BEST, zFor, ema, smc, rsi, indicators, signal, levels, netReturn, fundingPeriods, simulate, backtest, stats, range,
+    SETUPS, MIN_TRADES, MIN_HALF, halves, ALPHA, Z_BEST, zFor, ema, smc, rsi, indicators, signal, levels, netReturn, fundingPeriods, simulate, levelsFor, backtest, stats, range,
     verdict, bestSignal, breakEvenWinRate, tradePnl, closeTrade, summarize, VERDICT_TEXT, equityCurve, groupBy,
     followKey, resSeconds, upperTail, PriceLog, basis, spotSymbolFor,
   };

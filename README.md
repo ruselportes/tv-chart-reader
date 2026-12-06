@@ -1,6 +1,6 @@
 # TV Chart Reader
 
-A browser extension (Brave, Chrome, Edge) for trading **crypto perpetual futures** with TradingView. It floats a small panel over your TradingView chart. The panel reads the chart's own bars, gives a **LONG** or **SHORT** signal with a stop and a target, and backtests eight setups, including four Smart Money Concepts (SMC) setups, on the chart's history with your stop, target and fees. It tells you honestly whether any setup makes money after fees. **You trade yourself at your exchange**; log each position with **+ LONG** or **+ SHORT**, and the panel tracks your P/L.
+A browser extension (Brave, Chrome, Edge) for trading **crypto perpetual futures** with TradingView. It floats a small panel over your TradingView chart. The panel reads the chart's own bars, gives a **LONG** or **SHORT** signal with a stop and a target, and backtests nine setups, including five Smart Money Concepts (SMC) setups, on the chart's history with your stop, target and fees. It tells you honestly whether any setup makes money after fees. **You trade yourself at your exchange**; log each position with **+ LONG** or **+ SHORT**, and the panel tracks your P/L.
 
 It grew out of the Android app [eo-chart-reader](https://github.com/ruselportes/eo-chart-reader) and keeps its honest approach. It needs no Pine Script, so Pine's limits don't apply.
 
@@ -70,13 +70,15 @@ Each setup decides at the close of a finished bar. Settings are fixed on purpose
 | SMC CHoCH | close above the last swing high while structure is bearish (reversal) | close below the last swing low while structure is bullish |
 | SMC FVG retest | price dips back into the last bullish fair value gap and closes above the gap's bottom | price rises back into the last bearish fair value gap and closes below the gap's top |
 | SMC liquidity sweep | the bar's low takes out the last swing low but closes back above it | the bar's high takes out the last swing high but closes back below it |
+| SMC order block sweep | a bar wicks below a bullish order block and closes back above the block's low | a bar wicks above a bearish order block and closes back below the block's high |
 
 SMC definitions, kept strict so they can be tested without hindsight:
 
 - **Swing high or low.** A bar whose high (low) beats the 3 bars on each side. It is known only 3 bars later, and the backtest only uses it from then on.
 - **Fair value gap (FVG).** A three-bar imbalance: bar 3's low is above bar 1's high (bullish), or bar 3's high is below bar 1's low (bearish). A gap counts for 30 bars. The first bar that comes back into the gap uses it up, whether or not that bar gives a signal.
 - **One use per level.** Each swing level is used once, by a break or a sweep. A bar that takes out both the last swing high and the last swing low gives no structure signal.
-- **Order blocks are not included.** Their definition varies too much to test fairly.
+- **Order block.** After a break of structure up, the last down candle within 10 bars before the break is a bullish block (its high-to-low range); after a break down, the last up candle is a bearish block. A block lasts 100 bars. A close through the block without the reclaim drops it. Each block signals once.
+- **Order block stop and target.** This setup ignores the % stop and target. The stop is 0.05% beyond the sweep wick; the target is *Order block target (× stop)* times the distance from the entry to the stop (default 3). Volume profile (POC) is not part of the rule.
 
 ## How it judges
 
@@ -89,8 +91,8 @@ SMC definitions, kept strict so they can be tested without hindsight:
   - **Funding (perpetual `.P` charts only).** The backtest charges *Funding % per 8 h* from Settings (default 0.01%, the usual base rate) at every 00:00, 08:00 and 16:00 UTC a trade is held across. A positive rate costs longs and pays shorts; a negative rate is the reverse. Your logged trades are charged the same way. TradingView doesn't provide the real funding rate, so check yours at your exchange and set it. A trade's exit time inside a bar isn't known, so stop and target exits are placed mid-bar.
 - **Verdicts.**
   - Under 30 trades, a setup shows *too few trades*.
-  - *Beating fees so far* needs the average net return to be above zero with p below 0.05 / 8. That bar is corrected for testing eight setups at once.
-- **TAKE or SKIP.** The signal shows TAKE only when the setup's whole 95% range for the average net return is above zero. The range is wider for *Best setup*, because picking the best of eight needs a wider one. Otherwise the panel says SKIP, with the reason.
+  - *Beating fees so far* needs the average net return to be above zero with p below 0.05 / 9. That bar is corrected for testing nine setups at once.
+- **TAKE or SKIP.** The signal shows TAKE only when the setup's whole 95% range for the average net return is above zero. The range is wider for *Best setup*, because picking the best of nine needs a wider one. Otherwise the panel says SKIP, with the reason.
 - **Break-even win rate.** With a % stop and target, the panel shows the win rate needed to break even after fees. For example, a 0.3% stop, 0.6% target and 0.05% fee need 44.4%.
 
 ## Limits

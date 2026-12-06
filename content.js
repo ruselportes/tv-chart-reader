@@ -7,7 +7,7 @@
   window.__tvcrPanel = true;
   const E = globalThis.TVCR;
 
-  const DEFAULTS = { size: 100, unit: '%', stop: 0.3, target: 0.6, feePct: 0.05, maxHold: 60, rule: 'best', spotSym: '', expiry: '', ratePct: 5, fundingPct: 0.01 };
+  const DEFAULTS = { size: 100, unit: '%', stop: 0.3, target: 0.6, feePct: 0.05, maxHold: 60, rule: 'best', spotSym: '', expiry: '', ratePct: 5, fundingPct: 0.01, rr: 3 };
   const TEXT_KEYS = ['rule', 'unit', 'spotSym', 'expiry'];
   const LABEL = Object.fromEntries(E.SETUPS.map((s) => [s.id, s.label]));
   LABEL.best = 'Best setup (auto)';
@@ -37,7 +37,7 @@
 
   function cfg() {
     return {
-      unit: settings.unit, stop: settings.stop, target: settings.target, feePct: settings.feePct, maxHold: settings.maxHold,
+      rr: settings.rr, unit: settings.unit, stop: settings.stop, target: settings.target, feePct: settings.feePct, maxHold: settings.maxHold,
       fundingPct: active && isPerp(active.sym) ? settings.fundingPct : 0,
       barSec: (active && E.resSeconds(active.res)) || 60,
     };
@@ -140,7 +140,7 @@
     const now = Date.now();
     const entry = lastPrice(active && active.sym);
     const sig = currentSignal();
-    const lv = entry == null ? { stop: null, target: null } : E.levels(entry, side, cfg());
+    const lv = entry == null ? { stop: null, target: null } : (sig && sig.side === side && sig.levels) || E.levels(entry, side, cfg());
     trades.push({
       id: now, openedAt: now, asset: active ? active.sym : '?', side, size: settings.size, feePct: settings.feePct,
       fundingPct: active && isPerp(active.sym) ? settings.fundingPct : 0,
@@ -286,6 +286,7 @@ input[type=text]{width:180px}`;
       <label>Stop and target in <select id="s-unit"><option value="%">% of entry</option><option value="pts">price points</option></select></label>
       <label>Stop loss <input id="s-stop" type="number" min="0" step="any"></label>
       <label>Take profit <input id="s-target" type="number" min="0" step="any"></label>
+      <label title="Order block setup only: its stop is just beyond the sweep wick; the target is this many times the stop distance.">Order block target (× stop) <input id="s-rr" type="number" min="0.5" step="any"></label>
       <label>Taker fee % per side <input id="s-feePct" type="number" min="0" step="any"></label>
       <label title="Positive: longs pay, shorts receive. Charged at 00:00, 08:00 and 16:00 UTC. Perpetual (.P) charts only.">Funding % per 8 h (perps) <input id="s-fundingPct" type="number" step="any"></label>
       <label>Max hold (bars, 0 = none) <input id="s-maxHold" type="number" min="0" step="1"></label>
@@ -442,7 +443,7 @@ input[type=text]{width:180px}`;
     $('mini').textContent = sideText(sig && sig.side) + (left != null ? ` · ${fmtLeft(left)}` : '');
     $('mini').className = sig ? sig.side : '';
     if (sig && lastBar) {
-      const lv = E.levels(lastBar.c, sig.side, cfg());
+      const lv = sig.levels || E.levels(lastBar.c, sig.side, cfg());
       $('lv').innerHTML = `Signal close ${px(lastBar.c)} · <span class="S">stop ${pxl(lv.stop)}</span> · <span class="L">target ${pxl(lv.target)}</span>`;
     } else $('lv').textContent = '';
     $('sub').textContent = `${LABEL[settings.rule]}${sig && settings.rule === 'best' ? ': ' + LABEL[sig.setup] : ''}` +
