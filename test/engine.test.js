@@ -213,29 +213,30 @@ assert.strictEqual(E.resSeconds('1S'), 1);
 assert.strictEqual(E.resSeconds('D'), 86400);
 assert.strictEqual(E.resSeconds('240'), 14400);
 
-// Order block at the volume profile's POC: bullish break, block holding the busiest price row, limit at the block's top.
+// Order block at the POC of the fixed range volume profile between the last major swing low and high.
 {
   const B = (o, h, l, c, v = 1) => ({ t: 0, o, h, l, c, v });
-  const bars = [
-    B(100, 101, 99, 100), B(100, 103, 100, 102), B(102, 106, 101, 105), B(105, 110, 104, 108),
-    B(108, 107, 103, 104), B(104, 106, 98, 103), B(103, 105, 101, 102),
-    B(102, 104, 100, 101, 50), // 7: down candle [100,104], huge volume: the POC sits here
-    B(101, 114, 101, 113),     // 8: closes above the swing high 110: break up
-    B(113, 113.9, 111, 113), B(113, 113.5, 108, 109),
-    B(109, 110, 103, 106),     // 11: low 103 is below the block's top 104: limit fills at 104
-  ];
+  const bars = [];
+  for (let k = 0; k < 15; k++) bars.push(B(100, 101, 96, 100));            // 0-14
+  bars.push(B(100, 100, 90, 92));                                           // 15: LL 90
+  for (let k = 16; k <= 40; k++) {                                          // 16-40: ramp up, HH 130 at 40
+    const p = 96 + (k - 16) * 1.4;
+    bars.push(k === 40 ? B(p, 130, p - 0.2, p + 1.4) : k === 20 ? B(p, 108, p - 0.2, p + 1.4) : B(p, p + 1.6, p - 0.2, p + 1.4, k === 24 ? 1000 : 1));
+  }
+  for (let k = 41; k <= 57; k++) { const p = 129 - (k - 41) * 1.3; bars.push(B(p, p + 0.2, p - 1.3, p - 1.2)); } // down to ~108
+  bars.push(B(108.5, 109, 106.8, 107.2));  // 58: down candle [106.8, 109] overlapping the POC row (about 106.7-108.3)
+  bars.push(B(107.2, 111, 107, 110.5));    // 59: closes above 109: block confirmed, limit at 109
+  bars.push(B(110, 110.5, 108.5, 109.5));  // 60: low 108.5 reaches 109: fills
   const sm = E.smc(bars);
-  assert.deepStrictEqual(sm.obFill[11], { side: 'L', entry: 104, target: 114 });
-  assert.strictEqual(sm.obFill.slice(0, 11).filter(Boolean).length, 0); // nothing earlier
-  const lv = E.levelsFor('smc_ob', bars, E.indicators(bars), 11, 'L', { obStop: 5 });
-  assert.deepStrictEqual(lv, { entry: 104, stop: 99, target: 114 });
-  // Backtest: trade entered at 104, bar 11 low 103 is above the stop 99, later bar reaches 114.
-  const more = bars.concat([B(106, 116, 105, 115)]);
+  assert.deepStrictEqual(sm.obFill[60], { side: 'L', entry: 109, target: 130 });
+  assert.strictEqual(sm.obFill.slice(0, 60).filter(Boolean).length, 0); // nothing earlier
+  const lv = E.levelsFor('smc_ob', bars, E.indicators(bars), 60, 'L', { obStop: 5 });
+  assert.deepStrictEqual(lv, { entry: 109, stop: 104, target: 130 });
+  const more = bars.concat([B(110, 131, 109.5, 130.5)]);
   const r = E.backtest(more, { unit: '%', stop: 1, target: 2, feePct: 0, maxHold: 0, fundingPct: 0, obStop: 5 }).smc_ob;
   assert.strictEqual(r.trades.length, 1);
-  assert.strictEqual(r.trades[0].entry, 104);
+  assert.strictEqual(r.trades[0].entry, 109);
   assert.strictEqual(r.trades[0].reason, 'target');
-  // No volume: no block.
-  assert.strictEqual(E.smc(bars.map((b) => ({ ...b, v: 0 }))).obFill.filter(Boolean).length, 0);
+  assert.strictEqual(E.smc(bars.map((b) => ({ ...b, v: 0 }))).obFill.filter(Boolean).length, 0); // no volume: no block
 }
 console.log('all engine tests passed');

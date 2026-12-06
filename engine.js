@@ -54,44 +54,33 @@
 
   const SWING = 3;    // a swing high/low needs 3 lower highs (higher lows) on each side; confirmed 3 bars later
   const FVG_LIFE = 30; // a fair value gap not revisited within 30 bars is dropped
-const OB_LIFE = 100;  // a pending order block entry is cancelled after 100 bars
+const OB_LIFE = 300;  // a pending order block entry is cancelled after 300 bars
+  const MAJOR = 15;     // the profile range runs between major swings: 15 lower highs (higher lows) each side
   const VP_ROWS = 24;   // rows of the volume profile
 
   /**
-   * Order block on the volume profile's point of control (POC). At a structure break on bar i (bullish when
-   * `up`), the range is the swing that started the leg (LL for up, HH for down) to the leg's extreme so far.
-   * Volume of every bar in that range is spread over VP_ROWS price rows; the busiest row is the POC. The block
-   * is the most recent opposite candle in the leg whose high-low overlaps the POC row. Entry is a limit at
-   * the block's top (bottom for shorts); the target is the leg's extreme (previous HH / LL).
+   * Fixed range volume profile between the last confirmed major swing high (HH) and swing low (LL). The range
+   * covers the bars from the earlier of the two swings to the later one. Each bar's volume is spread over
+   * VP_ROWS price rows across its high-low; the busiest row is the POC. Returns { hh, ll, end, pLo, pHi }
+   * or null (no swings yet, flat range, or no volume data on the chart).
    */
-  function obAt(bars, i, up, swing) {
-    if (!swing) return null;
-    const from = swing.idx;
-    let top = -Infinity, bot = Infinity;
-    for (let k = from; k <= i; k++) { top = Math.max(top, bars[k].h); bot = Math.min(bot, bars[k].l); }
-    if (!(top > bot)) return null;
-    const rh = (top - bot) / VP_ROWS, rows = new Array(VP_ROWS).fill(0);
-    for (let k = from; k <= i; k++) {
+  function profileRange(bars, hi, lo) {
+    if (!hi || !lo || !(hi.price > lo.price)) return null;
+    const from = Math.min(hi.idx, lo.idx), end = Math.max(hi.idx, lo.idx);
+    const rh = (hi.price - lo.price) / VP_ROWS, rows = new Array(VP_ROWS).fill(0);
+    for (let k = from; k <= end; k++) {
       const b = bars[k];
-      if (!(b.v > 0)) return null; // no volume data on this chart
+      if (!(b.v > 0)) return null;
       const span = b.h - b.l;
       for (let r = 0; r < VP_ROWS; r++) {
-        const lo = bot + r * rh, hi = lo + rh;
-        const ov = span > 0 ? Math.min(hi, b.h) - Math.max(lo, b.l) : (b.l >= lo && b.l < hi ? 1 : 0);
+        const rl = lo.price + r * rh, rt = rl + rh;
+        const ov = span > 0 ? Math.min(rt, b.h) - Math.max(rl, b.l) : (b.l >= rl && b.l < rt ? 1 : 0);
         if (ov > 0) rows[r] += span > 0 ? (b.v * ov) / span : b.v;
       }
     }
     let best = 0;
     for (let r = 1; r < VP_ROWS; r++) if (rows[r] > rows[best]) best = r;
-    const pLo = bot + best * rh, pHi = pLo + rh;
-    for (let k = i - 1; k >= from; k--) {
-      const b = bars[k];
-      if (up ? !(b.c < b.o) : !(b.c > b.o)) continue;
-      if (b.h < pLo || b.l > pHi) continue;
-      return up ? { side: 'L', lo: b.l, hi: b.h, entry: b.h, target: top, born: i }
-        : { side: 'S', lo: b.l, hi: b.h, entry: b.l, target: bot, born: i };
-    }
-    return null;
+    return { hh: hi.price, ll: lo.price, end, pLo: lo.price + best * rh, pHi: lo.price + (best + 1) * rh };
   }
 
   /**
@@ -101,7 +90,8 @@ const OB_LIFE = 100;  // a pending order block entry is cancelled after 100 bars
    *  - CHoCH: a close beyond the last swing against the current structure (reversal);
    *  - liquidity sweep: a wick beyond the last swing that closes back inside it;
    *  - FVG retest: price comes back into the last fair value gap (3-bar imbalance) and closes on its far side.
-   *  - order block entry: a block on the volume profile's POC after a break (see obAt); obFill marks the bar where its limit fills.
+   *  - order block entry: structure bias (last break) picks the side; a block on the POC of the fixed range
+   *    volume profile between the last major swing high and low (see profileRange); obFill marks the bar where its limit fills.
    * Each swing level is used once (by a break or a sweep). Returns arrays of 'L' / 'S' / null.
    */
   function smc(bars) {
@@ -110,6 +100,8 @@ const OB_LIFE = 100;  // a pending order block entry is cancelled after 100 bars
     const sweep = new Array(n).fill(null), fvg = new Array(n).fill(null);
     const obFill = new Array(n).fill(null); // { side, entry, target }: a pending order block entry filled on this bar
     let pending = [];                       // { side, lo, hi, entry, target, born }
+    let majHi = null, majLo = null;
+    let rng = null;                         // the current volume profile range, see profileRange
     let hi = null, lo = null; // { price, used }
     let trend = 0;            // 1 = bullish structure, -1 = bearish, 0 = unknown
     let bullGap = null, bearGap = null; // { top, bottom, born }
@@ -126,6 +118,19 @@ const OB_LIFE = 100;  // a pending order block entry is cancelled after 100 bars
         }
         if (isHi) hi = { price: bars[p].h, used: false, idx: p };
         if (isLo) lo = { price: bars[p].l, used: false, idx: p };
+      }
+      // Major swings (MAJOR bars each side) set the profile range; a new major swing makes a new range.
+      const q = i - MAJOR;
+      if (q >= MAJOR) {
+        let mh = true, ml = true;
+        for (let k = q - MAJOR; k <= q + MAJOR; k++) {
+          if (k === q) continue;
+          if (k < q ? bars[k].h >= bars[q].h : bars[k].h > bars[q].h) mh = false;
+          if (k < q ? bars[k].l <= bars[q].l : bars[k].l < bars[q].l) ml = false;
+        }
+        if (mh) majHi = { price: bars[q].h, idx: q };
+        if (ml) majLo = { price: bars[q].l, idx: q };
+        if (mh || ml) { rng = profileRange(bars, majHi, majLo); pending = []; }
       }
       // Fair value gap retest (gaps from earlier bars only).
       if (bullGap && i - bullGap.born > FVG_LIFE) bullGap = null;
@@ -152,6 +157,18 @@ const OB_LIFE = 100;  // a pending order block entry is cancelled after 100 bars
         pending = pending.filter((z) => !fl.includes(z) && !fs.includes(z) && i - z.born <= OB_LIFE
           && (z.side === 'L' ? b.h < z.target && b.c >= z.lo : b.l > z.target && b.c <= z.hi));
       }
+      // New order block: the last candle against the bias (a down candle for longs) before a bar that closes
+      // beyond it, after the profile range ended, overlapping the POC row. Structure bias decides the side.
+      if (rng && i >= 1 && trend !== 0) {
+        const k = bars[i - 1], long = trend > 0;
+        const side = long ? 'L' : 'S';
+        if (i - 1 > rng.end && !pending.some((z) => z.side === side)
+          && (long ? k.c < k.o && b.c > k.h : k.c > k.o && b.c < k.l)
+          && k.h >= rng.pLo && k.l <= rng.pHi
+          && (long ? rng.hh > k.h : rng.ll < k.l)) {
+          pending.push({ side, lo: k.l, hi: k.h, entry: long ? k.h : k.l, target: long ? rng.hh : rng.ll, born: i });
+        }
+      }
       // Structure breaks and sweeps of the last swing levels.
       if (hi && !hi.used && lo && !lo.used && b.h > hi.price && b.l < lo.price) {
         hi.used = lo.used = true; // one bar took out both sides: no structure signal from it
@@ -162,7 +179,6 @@ const OB_LIFE = 100;  // a pending order block entry is cancelled after 100 bars
           hi.used = true;
           if (trend < 0) choch[i] = 'L'; else bos[i] = 'L';
           trend = 1;
-          { const z = obAt(bars, i, true, lo); if (z) pending.push(z); }
         } else if (b.h > hi.price) {
           hi.used = true;
           sweep[i] = 'S';
@@ -173,7 +189,6 @@ const OB_LIFE = 100;  // a pending order block entry is cancelled after 100 bars
           lo.used = true;
           if (trend > 0) choch[i] = 'S'; else bos[i] = 'S';
           trend = -1;
-          { const z = obAt(bars, i, false, hi); if (z) pending.push(z); }
         } else if (b.l < lo.price) {
           lo.used = true;
           sweep[i] = sweep[i] ? null : 'L'; // swept both sides in one bar: no signal
