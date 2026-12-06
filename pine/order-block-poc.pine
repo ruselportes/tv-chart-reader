@@ -1,0 +1,167 @@
+//@version=6
+// Order block at the volume profile's POC: same rules as the TV Chart Reader extension.
+//  - Bias: direction of the last break of structure (close beyond the last minor swing).
+//  - Range: last major swing high and low; fixed range volume profile between them; POC = busiest price row.
+//  - Block: after the range, a candle against the bias that overlaps the POC row, then a bar closing beyond it.
+//  - Entry: limit at the block's top (longs) or bottom (shorts). Stop: fixed price points. Target: previous HH / LL.
+// Needs volume data. Set commission and slippage in the strategy's Properties tab (0.05% taker is typical).
+strategy("Order block at POC", overlay = true, max_bars_back = 2000, pyramiding = 0,
+  default_qty_type = strategy.percent_of_equity, default_qty_value = 100,
+  commission_type = strategy.commission.percent, commission_value = 0.05)
+
+obStop = input.float(500.0, "Stop distance (price points)", minval = 0.0, tooltip = "Distance from the entry to the stop, in price points. 500 suits BTC; set it for your symbol.")
+SW     = input.int(3, "Minor swing bars each side (bias)", minval = 1)
+MAJOR  = input.int(15, "Major swing bars each side (profile range)", minval = 2)
+ROWS   = input.int(24, "Volume profile rows", minval = 4)
+LIFE   = input.int(300, "Cancel a pending entry after (bars)", minval = 1)
+longs  = input.bool(true, "Trade longs")
+shorts = input.bool(true, "Trade shorts")
+
+// Fixed range volume profile between a swing high and a swing low. Returns [pocLow, pocHigh, rangeEndIndex].
+f_poc(float hh, int hhIdx, float ll, int llIdx) =>
+    int from = math.min(hhIdx, llIdx)
+    int to = math.max(hhIdx, llIdx)
+    float rh = (hh - ll) / ROWS
+    float[] rows = array.new_float(ROWS, 0.0)
+    for k = from to to
+        int off = bar_index - k
+        float bh = high[off]
+        float bl = low[off]
+        float bv = nz(volume[off])
+        float span = bh - bl
+        for r = 0 to ROWS - 1
+            float rl = ll + r * rh
+            float rt = rl + rh
+            float ov = span > 0 ? math.min(rt, bh) - math.max(rl, bl) : (bl >= rl and bl < rt ? 1.0 : 0.0)
+            if ov > 0
+                rows.set(r, rows.get(r) + (span > 0 ? bv * ov / span : bv))
+    int best = rows.indexof(rows.max())
+    [ll + best * rh, ll + (best + 1) * rh, to]
+
+// ---- state ----
+var float hiP = na          // last minor swing high / low and whether a break or wick already used it up
+var float loP = na
+var bool hiUsed = true
+var bool loUsed = true
+var int trend = 0           // 1 = bullish bias, -1 = bearish
+
+var float majHiP = na
+var int majHiIdx = na
+var float majLoP = na
+var int majLoIdx = na
+var bool rngOk = false
+var float pocLo = na
+var float pocHi = na
+var int rngEnd = na
+var float rngHH = na
+var float rngLL = na
+
+var bool pendL = false
+var float entryL = na
+var float loL = na
+var float tgtL = na
+var int bornL = na
+var bool pendS = false
+var float entryS = na
+var float hiS = na
+var float tgtS = na
+var int bornS = na
+
+// ---- minor swings (confirmed SW bars later) ----
+float ph = ta.pivothigh(high, SW, SW)
+float pl = ta.pivotlow(low, SW, SW)
+if not na(ph)
+    hiP := ph
+    hiUsed := false
+if not na(pl)
+    loP := pl
+    loUsed := false
+
+// ---- major swings: a new one makes a new range and cancels pending entries ----
+float phM = ta.pivothigh(high, MAJOR, MAJOR)
+float plM = ta.pivotlow(low, MAJOR, MAJOR)
+if not na(phM)
+    majHiP := phM
+    majHiIdx := bar_index - MAJOR
+if not na(plM)
+    majLoP := plM
+    majLoIdx := bar_index - MAJOR
+if not na(phM) or not na(plM)
+    rngOk := false
+    pendL := false
+    pendS := false
+    strategy.cancel("L")
+    strategy.cancel("xL")
+    strategy.cancel("S")
+    strategy.cancel("xS")
+    if not na(majHiP) and not na(majLoP) and majHiP > majLoP
+        [a, b, e] = f_poc(majHiP, majHiIdx, majLoP, majLoIdx)
+        pocLo := a
+        pocHi := b
+        rngEnd := e
+        rngHH := majHiP
+        rngLL := majLoP
+        rngOk := true
+
+// ---- pending entries: filled, or dropped when old, target reached first, or closed through the block ----
+if pendL
+    if bar_index > bornL and low <= entryL
+        pendL := false
+    else if bar_index - bornL > LIFE or high >= tgtL or close < loL
+        pendL := false
+        strategy.cancel("L")
+        strategy.cancel("xL")
+if pendS
+    if bar_index > bornS and high >= entryS
+        pendS := false
+    else if bar_index - bornS > LIFE or low <= tgtS or close > hiS
+        pendS := false
+        strategy.cancel("S")
+        strategy.cancel("xS")
+
+// ---- new order block (bar 1 back is the block, this bar closes beyond it) ----
+if rngOk and bar_index >= 1 and trend != 0
+    if trend > 0 and longs and not pendL and bar_index - 1 > rngEnd
+         and close[1] < open[1] and close > high[1]
+         and high[1] >= pocLo and low[1] <= pocHi and rngHH > high[1]
+        pendL := true
+        entryL := high[1]
+        loL := low[1]
+        tgtL := rngHH
+        bornL := bar_index
+        strategy.entry("L", strategy.long, limit = entryL)
+        strategy.exit("xL", "L", stop = entryL - obStop, limit = tgtL)
+    if trend < 0 and shorts and not pendS and bar_index - 1 > rngEnd
+         and close[1] > open[1] and close < low[1]
+         and high[1] >= pocLo and low[1] <= pocHi and rngLL < low[1]
+        pendS := true
+        entryS := low[1]
+        hiS := high[1]
+        tgtS := rngLL
+        bornS := bar_index
+        strategy.entry("S", strategy.short, limit = entryS)
+        strategy.exit("xS", "S", stop = entryS + obStop, limit = tgtS)
+
+// ---- structure: a close beyond the last minor swing sets the bias; a wick beyond that closes back inside uses it up ----
+if not hiUsed and not loUsed and high > hiP and low < loP
+    hiUsed := true
+    loUsed := true
+else
+    if not hiUsed
+        if close > hiP
+            hiUsed := true
+            trend := 1
+        else if high > hiP
+            hiUsed := true
+    if not loUsed
+        if close < loP
+            loUsed := true
+            trend := -1
+        else if low < loP
+            loUsed := true
+
+// ---- drawing ----
+plot(rngOk ? (pocLo + pocHi) / 2 : na, "POC", color = color.white, style = plot.style_linebr)
+plot(pendL ? entryL : na, "Long limit", color = color.green, style = plot.style_linebr)
+plot(pendS ? entryS : na, "Short limit", color = color.red, style = plot.style_linebr)
+bgcolor(trend > 0 ? color.new(color.green, 94) : trend < 0 ? color.new(color.red, 94) : na)

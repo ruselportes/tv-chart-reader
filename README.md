@@ -66,6 +66,10 @@ Order block at the volume profile's point of control (POC). It decides on finish
 - **Entry, stop, target.** A limit order at the block's top (bottom for shorts), valid 300 bars. It is cancelled if a bar closes through the block, or price reaches the target first. The stop is *Order block stop (price points)* from the entry (default 500; set it for your symbol, since 500 points means very different things on BTC and a cheap coin). The target is the previous HH for longs or LL for shorts. If the fill bar also touches the stop, the stop is counted.
 - **Live signal.** It appears on the bar where the limit fills, so it is the fill, not an advance warning.
 
+## Pine Script version
+
+`pine/order-block-poc.pine` is the same strategy as a TradingView Pine v6 strategy, for TradingView's own Strategy Tester. Open the Pine Editor, paste the file, and click *Add to chart*. Set the stop distance in the inputs and the commission in the strategy's Properties. Differences from the extension: TradingView's broker emulator fills the orders (it may order stop and target inside a bar differently), Pine's pivot rule treats equal highs a little differently, and it needs enough history for the range loop (up to 2000 bars back).
+
 ## How it judges
 
 - **Backtest.** Every setup runs over all finished bars on the chart, one trade at a time.
