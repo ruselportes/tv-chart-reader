@@ -462,9 +462,8 @@ input[type=text]{width:180px}`;
         `<td class="num">${pf == null ? '–' : pf === Infinity ? '∞' : pf.toFixed(2)}</td><td class="small verdict">${r ? E.verdict(st) : '–'}</td></tr>`;
     }
     $('rules').innerHTML = rows;
-    const be = E.breakEvenWinRate(cfg());
-    $('be').textContent = (be != null ? `With these stop, target and fees you need a ${pct(be)} win rate to break even. ` : '') +
-      'Backtest: entry at the signal bar\'s close; if a bar touches both stop and target, the stop is counted. ' +
+    $('be').textContent =
+      'Backtest: limit entry at the order block’s top (bottom for shorts); if a bar touches both stop and target, the stop is counted. ' +
       (cfg().fundingPct ? `Funding ${settings.fundingPct}% per 8 h is included (longs pay when positive). ` : 'No funding (not a perpetual chart). ') +
       'No slippage. Not financial advice.';
     renderHoldout();
