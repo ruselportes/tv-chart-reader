@@ -7,8 +7,8 @@
   window.__tvcrPanel = true;
   const E = globalThis.TVCR;
 
-  const DEFAULTS = { size: 100, unit: '%', stop: 0.3, target: 0.6, feePct: 0.05, maxHold: 60, rule: 'smc_ob', spotSym: '', expiry: '', ratePct: 5, fundingPct: 0.01, obStop: 500 };
-  const TEXT_KEYS = ['rule', 'unit', 'spotSym', 'expiry'];
+  const DEFAULTS = { size: 100, unit: '%', stop: 0.3, target: 0.6, feePct: 0.05, maxHold: 60, spotSym: '', expiry: '', ratePct: 5, fundingPct: 0.01, obStop: 500 };
+  const TEXT_KEYS = ['unit', 'spotSym', 'expiry'];
   const LABEL = Object.fromEntries(E.SETUPS.map((s) => [s.id, s.label]));
   LABEL.best = 'Best setup (auto)';
   const store = chrome.storage.local;
@@ -443,7 +443,7 @@ input[type=text]{width:180px}`;
       const lv = sig.levels || E.levels(lastBar.c, sig.side, cfg());
       $('lv').innerHTML = `Signal close ${px(lastBar.c)} · <span class="S">stop ${pxl(lv.stop)}</span> · <span class="L">target ${pxl(lv.target)}</span>`;
     } else $('lv').textContent = '';
-    $('sub').textContent = `${LABEL[settings.rule]}${sig && settings.rule === 'best' ? ': ' + LABEL[sig.setup] : ''}` +
+    $('sub').textContent = `${LABEL.smc_ob}` +
       (left != null ? ` · bar closes in ${fmtLeft(left)}` : '');
     $('dec').innerHTML = sig
       ? `<b class="${sig.decision === 'TAKE' ? 'L' : 'muted'}">${sig.decision}</b>: ${esc(sig.reason)}` +
@@ -662,7 +662,6 @@ input[type=text]{width:180px}`;
 
   store.get(['settings', 'trades', 'view'], (got) => {
     settings = { ...DEFAULTS, ...(got.settings || {}) };
-    settings.rule = 'smc_ob'; // the only setup left
     trades = Array.isArray(got.trades) ? got.trades.filter((t) => t && t.side) : [];
     view = { ...view, ...(got.view || {}) };
     btDirty = true;
