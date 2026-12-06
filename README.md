@@ -1,6 +1,6 @@
 # TV Chart Reader
 
-A browser extension (Brave, Chrome, Edge) for trading **crypto perpetual futures** with TradingView. It floats a small panel over your TradingView chart. The panel reads the chart's own bars, gives a **LONG** or **SHORT** signal with a stop and a target, and backtests nine setups, including five Smart Money Concepts (SMC) setups, on the chart's history with your stop, target and fees. It tells you honestly whether any setup makes money after fees. **You trade yourself at your exchange**; log each position with **+ LONG** or **+ SHORT**, and the panel tracks your P/L.
+A browser extension (Brave, Chrome, Edge) for trading **crypto perpetual futures** with TradingView. It floats a small panel over your TradingView chart. The panel reads the chart's own bars, gives a **LONG** or **SHORT** signal with a stop and a target, and backtests one strategy, an order block on the volume profile's point of control, on the chart's history with your stop, target and fees. It tells you honestly whether any setup makes money after fees. **You trade yourself at your exchange**; log each position with **+ LONG** or **+ SHORT**, and the panel tracks your P/L.
 
 It grew out of the Android app [eo-chart-reader](https://github.com/ruselportes/eo-chart-reader) and keeps its honest approach. It needs no Pine Script, so Pine's limits don't apply.
 
@@ -24,8 +24,8 @@ After you change the extension's files, click the reload icon on its card in `br
    - taker fee % per side (Binance and Bybit charge about 0.05% for most users);
    - funding % per 8 h for perpetuals (default 0.01%; negative if shorts pay);
    - max hold in bars, after which a backtest trade exits at the bar's close (0 = no limit);
-   - the setup for the signal, or *Best setup (auto)*.
-3. **Signals** shows the signal from the last finished bar, with its stop and target, and a table of all setups: trades, win rate, **Gross** (average return per trade from the price move alone) and **Net** (after fees and funding), profit factor and verdict. Gross near zero means the setup has no edge to begin with; gross above zero but net below means costs eat the edge.
+   - the order block stop in price points.
+3. **Signals** shows the signal from the last finished bar, with its stop and target, and a table for the strategy: trades, win rate, **Gross** (average return per trade from the price move alone) and **Net** (after fees and funding), profit factor and verdict. Gross near zero means the setup has no edge to begin with; gross above zero but net below means costs eat the edge.
 4. When you open a position at your exchange, click **+ LONG** or **+ SHORT** at the same moment. The panel uses the live price as the entry and your stop and target, then closes the position when the price reaches one of them. **Close now** closes it at the live price. **Edit** sets your exchange's real entry and exit fills.
 5. **My trades** shows P/L, win rate, average per trade, profit factor, an honest verdict (needs 30+ trades), a running P/L chart, a breakdown (followed the signal, went against it, no signal; long or short; by asset), every trade, and a CSV export.
 
@@ -56,27 +56,10 @@ Under the setups table, the **Basis** box compares the chart's futures price wit
 
 The spot price comes from TradingView's quotes, so **the spot symbol must be in your TradingView watchlist**. The panel uses the chart symbol without `.P` (for example `OKX:BTCUSDT.P` becomes `OKX:BTCUSDT`). To use another symbol, set it under **Settings → Spot symbol**.
 
-## Setups
+## The strategy
 
-Each setup decides at the close of a finished bar. Settings are fixed on purpose: tuning them on the same history makes the backtest look better than it will trade.
+Order block at the volume profile's point of control (POC). It decides on finished bars, with fixed settings on purpose: tuning them on the same history makes the backtest look better than it will trade.
 
-| Setup | LONG when | SHORT when |
-|---|---|---|
-| EMA 9/21 cross | EMA 9 crosses above EMA 21 | EMA 9 crosses below EMA 21 |
-| 20-bar breakout | close above the highest high of the previous 20 bars | close below the lowest low of the previous 20 bars |
-| Volume breakout | a 20-bar breakout up, on volume above 1.5× the previous 20 bars' average | a 20-bar breakout down, on volume above 1.5× the previous 20 bars' average |
-| RSI 14 reversal | RSI 14 crosses back up through 30 | RSI 14 crosses back down through 70 |
-| SMC BOS | close above the last swing high while structure is bullish or unknown (continuation) | close below the last swing low while structure is bearish or unknown |
-| SMC CHoCH | close above the last swing high while structure is bearish (reversal) | close below the last swing low while structure is bullish |
-| SMC FVG retest | price dips back into the last bullish fair value gap and closes above the gap's bottom | price rises back into the last bearish fair value gap and closes below the gap's top |
-| SMC liquidity sweep | the bar's low takes out the last swing low but closes back above it | the bar's high takes out the last swing high but closes back below it |
-| SMC order block at POC | bias is up and a bullish block on the volume profile's busiest price fills (limit at the block's top) | bias is down and a bearish block fills (limit at the block's bottom) |
-
-SMC definitions, kept strict so they can be tested without hindsight:
-
-- **Swing high or low.** A bar whose high (low) beats the 3 bars on each side. It is known only 3 bars later, and the backtest only uses it from then on.
-- **Fair value gap (FVG).** A three-bar imbalance: bar 3's low is above bar 1's high (bullish), or bar 3's high is below bar 1's low (bearish). A gap counts for 30 bars. The first bar that comes back into the gap uses it up, whether or not that bar gives a signal.
-- **One use per level.** Each swing level is used once, by a break or a sweep. A bar that takes out both the last swing high and the last swing low gives no structure signal.
 - **Trend bias.** The direction of the last structure break (BOS or CHoCH) is the bias: up gives only longs, down only shorts.
 - **Range and volume profile.** The range is the last major swing high (HH) and major swing low (LL), where a major swing beats 15 bars on each side. A fixed range volume profile runs over the bars between the two swings. Each bar's volume is spread across 24 price rows over its high-low; the row with most volume is the POC (the white line). Needs volume on the chart. A new major swing makes a new range and cancels pending entries.
 - **Order block.** After the range, a candle against the bias (a down candle for longs) that overlaps the POC row, followed by a bar that closes beyond it (above its high for longs), is the block.
@@ -86,7 +69,7 @@ SMC definitions, kept strict so they can be tested without hindsight:
 ## How it judges
 
 - **Backtest.** Every setup runs over all finished bars on the chart, one trade at a time.
-  - **Entry** is at the signal bar's close.
+  - **Entry** is at the block's limit price, on the bar where price trades back to it.
   - **Exit** is at the stop or the target, whichever the bars reach first.
   - **Order inside a bar.** When one bar touches both stop and target, the order inside the bar is unknown, so the stop is counted.
   - **Gaps.** A bar that opens beyond the stop fills at its open.
@@ -94,9 +77,8 @@ SMC definitions, kept strict so they can be tested without hindsight:
   - **Funding (perpetual `.P` charts only).** The backtest charges *Funding % per 8 h* from Settings (default 0.01%, the usual base rate) at every 00:00, 08:00 and 16:00 UTC a trade is held across. A positive rate costs longs and pays shorts; a negative rate is the reverse. Your logged trades are charged the same way. TradingView doesn't provide the real funding rate, so check yours at your exchange and set it. A trade's exit time inside a bar isn't known, so stop and target exits are placed mid-bar.
 - **Verdicts.**
   - Under 30 trades, a setup shows *too few trades*.
-  - *Beating fees so far* needs the average net return to be above zero with p below 0.05 / 9. That bar is corrected for testing nine setups at once.
-- **TAKE or SKIP.** The signal shows TAKE only when the setup's whole 95% range for the average net return is above zero. The range is wider for *Best setup*, because picking the best of nine needs a wider one. Otherwise the panel says SKIP, with the reason.
-- **Break-even win rate.** With a % stop and target, the panel shows the win rate needed to break even after fees. For example, a 0.3% stop, 0.6% target and 0.05% fee need 44.4%.
+  - *Beating fees so far* needs the average net return to be above zero with p below 0.05.
+- **TAKE or SKIP.** The signal shows TAKE only when the setup's whole 95% range for the average net return is above zero. Otherwise the panel says SKIP, with the reason.
 
 ## Limits
 

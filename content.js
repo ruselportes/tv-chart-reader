@@ -7,7 +7,7 @@
   window.__tvcrPanel = true;
   const E = globalThis.TVCR;
 
-  const DEFAULTS = { size: 100, unit: '%', stop: 0.3, target: 0.6, feePct: 0.05, maxHold: 60, rule: 'best', spotSym: '', expiry: '', ratePct: 5, fundingPct: 0.01, obStop: 500 };
+  const DEFAULTS = { size: 100, unit: '%', stop: 0.3, target: 0.6, feePct: 0.05, maxHold: 60, rule: 'smc_ob', spotSym: '', expiry: '', ratePct: 5, fundingPct: 0.01, obStop: 500 };
   const TEXT_KEYS = ['rule', 'unit', 'spotSym', 'expiry'];
   const LABEL = Object.fromEntries(E.SETUPS.map((s) => [s.id, s.label]));
   LABEL.best = 'Best setup (auto)';
@@ -131,7 +131,7 @@
 
   function currentSignal() {
     if (!bt || !active) return null;
-    return E.bestSignal(bt, settings.rule === 'best' ? null : settings.rule);
+    return E.bestSignal(bt, 'smc_ob');
   }
 
   // ---------- your trades ----------
@@ -293,9 +293,6 @@ input[type=text]{width:180px}`;
       <label>Spot symbol (basis) <input id="s-spotSym" type="text" placeholder="auto: chart symbol without .P"></label>
       <label>Expiry (dated futures only) <input id="s-expiry" type="date"></label>
       <label>Rate r, % per year <input id="s-ratePct" type="number" min="0" step="any"></label>
-      <label>Setup for the signal <select id="s-rule">
-        ${E.SETUPS.map((s) => `<option value="${s.id}">${s.label}</option>`).join('')}<option value="best">Best setup (auto)</option>
-      </select></label>
       <div class="warn">Use your exchange's real fee and your real stop and target, so the backtest and your trades are scored right.
         The backtest reruns on the chart's history whenever you change these. Tuning them until the history looks good
         makes the record look better than it will trade.</div>
@@ -666,7 +663,7 @@ input[type=text]{width:180px}`;
 
   store.get(['settings', 'trades', 'view'], (got) => {
     settings = { ...DEFAULTS, ...(got.settings || {}) };
-    if (settings.rule !== 'best' && !E.SETUPS.some((s) => s.id === settings.rule)) settings.rule = 'best'; // removed setup
+    settings.rule = 'smc_ob'; // the only setup left
     trades = Array.isArray(got.trades) ? got.trades.filter((t) => t && t.side) : [];
     view = { ...view, ...(got.view || {}) };
     btDirty = true;

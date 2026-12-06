@@ -59,73 +59,6 @@ near(E.netReturn('S', 100, 98, 0), 0.02);
   assert.strictEqual(E.simulate(bars.slice(0, 3), 0, 'S', cfg), null); // still open
 }
 
-// Signals.
-{
-  // Breakout: close above the previous 20 highs.
-  const bars = [];
-  for (let i = 0; i < 20; i++) bars.push(bar(100, 101, 99, 100));
-  bars.push(bar(100, 102, 100, 101.5));
-  assert.strictEqual(E.signal('breakout', bars, E.indicators(bars), 20), 'L');
-  // Volume breakout: same breakout, but only with volume above 1.5x the 20-bar average.
-  bars.forEach((b) => (b.v = 100));
-  bars[20].v = 150;
-  assert.strictEqual(E.signal('volbreak', bars, E.indicators(bars), 20), null);
-  bars[20].v = 151;
-  assert.strictEqual(E.signal('volbreak', bars, E.indicators(bars), 20), 'L');
-  delete bars[5].v; // a chart without volume gives no signal
-  assert.strictEqual(E.signal('volbreak', bars, E.indicators(bars), 20), null);
-}
-{
-  // RSI: 100 when only gains; known value for a simple series.
-  const xs = [];
-  for (let i = 0; i < 20; i++) xs.push(i);
-  assert.strictEqual(E.rsi(xs, 14)[19], 100);
-  const e = E.ema([1, 2, 3, 4, 5], 3);
-  assert.deepStrictEqual(e.slice(0, 2), [null, null]);
-  near(e[2], 2); near(e[3], 3); near(e[4], 4);
-}
-
-// SMC: swing pivots (3 each side), BOS, CHoCH, sweep, FVG retest; no look-ahead.
-{
-  const B = (h, l, c, o) => ({ o: o == null ? (h + l) / 2 : o, h, l, c });
-  // Swing high at index 3 (h=110), confirmed at index 6. Bar 7 closes above it: first break = BOS long.
-  const bars = [B(100, 95, 98), B(102, 96, 99), B(104, 97, 101), B(110, 100, 105), B(106, 99, 100),
-    B(105, 98, 99), B(104, 97, 100), B(112, 103, 111)];
-  let s = E.smc(bars);
-  assert.strictEqual(s.bos[7], 'L');
-  // Not known before confirmation: the same break at bar 5 (before index 6) gives nothing.
-  const early = bars.slice(0, 5).concat([B(112, 103, 111)]);
-  assert.strictEqual(E.smc(early).bos[5], null);
-  // Wick above the swing high that closes back below it: buy-side liquidity sweep = SHORT.
-  const sw = bars.slice(0, 7).concat([B(112, 103, 108)]);
-  s = E.smc(sw);
-  assert.strictEqual(s.sweep[7], 'S');
-  assert.strictEqual(s.bos[7], null);
-  // The level is used once: a later close above it gives no second signal.
-  s = E.smc(sw.concat([B(113, 108, 112)]));
-  assert.strictEqual(s.bos[8], null);
-}
-{
-  // CHoCH: bearish structure first (break of a swing low), then a close above the next swing high.
-  const B = (h, l, c) => ({ o: (h + l) / 2, h, l, c });
-  const bars = [B(110, 105, 107), B(109, 104, 106), B(108, 103, 105), B(107, 95, 100), B(108, 99, 104),
-    B(109, 100, 105), B(110, 101, 106), B(98, 90, 92), // closes below swing low 95: BOS short (trend -1)
-    B(96, 91, 94), B(97, 92, 95), B(99, 93, 96), B(98, 92, 95), B(97, 91, 94), B(96, 90, 93),
-    B(102, 95, 101)]; // swing high 99 at 10 (confirmed at 13); close 101 > 99: CHoCH long
-  const s = E.smc(bars);
-  assert.strictEqual(s.bos[7], 'S');
-  assert.strictEqual(s.choch[14], 'L');
-}
-{
-  // FVG: bar 2 low (105) above bar 0 high (101) = bullish gap 101..105. Bar 4 dips to 103 and closes 106: LONG.
-  const B = (h, l, c) => ({ o: (h + l) / 2, h, l, c });
-  const bars = [B(101, 99, 100), B(106, 100, 105), B(108, 105, 107), B(109, 106, 108), B(107, 103, 106)];
-  assert.strictEqual(E.smc(bars).fvg[4], 'L');
-  // Closing through the gap fills it: no signal.
-  const filled = bars.slice(0, 4).concat([B(107, 99, 100)]);
-  assert.strictEqual(E.smc(filled).fvg[4], null);
-}
-
 // Backtest: one trade at a time, continuous chain; random walk loses about the fees.
 {
   let seed = 11;
@@ -138,19 +71,16 @@ near(E.netReturn('S', 100, 98, 0), 0.02);
     for (let k = 0; k < 6; k++) path.push((p *= 1 + (rnd() - 0.5) * 0.002));
     bars.push({ t: i * 60, o, h: Math.max(...path), l: Math.min(...path), c: p, v: 50 + rnd() * 100 });
   }
-  const cfg = { unit: '%', stop: 0.3, target: 0.6, feePct: 0.05, maxHold: 60 };
+  const cfg = { unit: '%', stop: 0.3, target: 0.6, feePct: 0.05, maxHold: 60, obStop: 0.3 };
   const bt = E.backtest(bars, cfg);
   for (const s of E.SETUPS) {
     const r = bt[s.id];
     for (let k = 1; k < r.trades.length; k++) assert.ok(r.trades[k].i >= r.trades[k - 1].j, 'overlapping trades');
     const st = r.stats;
-    console.log(s.label.padEnd(16), String(st.n).padStart(5), 'trades', (st.winRate * 100).toFixed(1) + '% win',
+    console.log(s.label.padEnd(20), String(st.n).padStart(5), 'trades', (st.winRate * 100).toFixed(1) + '% win',
       (st.mean * 100).toFixed(3) + '% avg net', E.verdict(st));
-    if (s.id === 'smc_ob') continue; // needs its own stop setting and volume: covered by its own test below
-    assert.ok(st.n > 30);
-    assert.notStrictEqual(E.verdict(st), 'beating fees so far');
-    // Gross minus net is the average cost per trade: at least the round-trip fee (about 0.1%).
-    assert.ok(r.gross - st.mean > 0.00099, s.label + ' gross ' + r.gross + ' net ' + st.mean);
+    assert.notStrictEqual(E.verdict(st), 'beating fees so far'); // a random walk must not look like an edge
+    if (st.n) assert.ok(r.gross - st.mean > 0.00099, s.label + ' gross ' + r.gross + ' net ' + st.mean);
   }
   near(E.breakEvenWinRate(cfg), 0.4 / 0.9);
 }

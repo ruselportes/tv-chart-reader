@@ -4,57 +4,16 @@
   'use strict';
 
   const SETUPS = [
-    { id: 'ema', label: 'EMA 9/21 cross' },
-    { id: 'breakout', label: '20-bar breakout' },
-    { id: 'volbreak', label: 'Volume breakout' },
-    { id: 'rsi', label: 'RSI 14 reversal' },
-    { id: 'smc_bos', label: 'SMC BOS' },
-    { id: 'smc_choch', label: 'SMC CHoCH' },
-    { id: 'smc_fvg', label: 'SMC FVG retest' },
-    { id: 'smc_sweep', label: 'SMC liquidity sweep' },
-    { id: 'smc_ob', label: 'SMC order block at POC' },
+    { id: 'smc_ob', label: 'Order block at POC' },
   ];
   const MIN_TRADES = 30;
   // All setups are tested at once, so "beating fees" needs p below 0.05 / (number of setups).
   const ALPHA = 0.05 / SETUPS.length;
-  const VOL_MULT = 1.5; // volume breakout: the breakout bar's volume must exceed 1.5x its 20-bar average
 
-  // ---------- indicators ----------
-
-  function ema(xs, n) {
-    const out = new Array(xs.length).fill(null);
-    if (xs.length < n) return out;
-    let s = 0;
-    for (let i = 0; i < n; i++) s += xs[i];
-    out[n - 1] = s / n;
-    const k = 2 / (n + 1);
-    for (let i = n; i < xs.length; i++) out[i] = xs[i] * k + out[i - 1] * (1 - k);
-    return out;
-  }
-
-  /** Wilder's RSI. */
-  function rsi(xs, n) {
-    const out = new Array(xs.length).fill(null);
-    if (xs.length <= n) return out;
-    let up = 0, dn = 0;
-    for (let i = 1; i <= n; i++) {
-      const d = xs[i] - xs[i - 1];
-      if (d > 0) up += d; else dn -= d;
-    }
-    up /= n; dn /= n;
-    out[n] = dn === 0 ? 100 : 100 - 100 / (1 + up / dn);
-    for (let i = n + 1; i < xs.length; i++) {
-      const d = xs[i] - xs[i - 1];
-      up = (up * (n - 1) + Math.max(d, 0)) / n;
-      dn = (dn * (n - 1) + Math.max(-d, 0)) / n;
-      out[i] = dn === 0 ? 100 : 100 - 100 / (1 + up / dn);
-    }
-    return out;
-  }
+  // ---------- strategy ----------
 
   const SWING = 3;    // a swing high/low needs 3 lower highs (higher lows) on each side; confirmed 3 bars later
-  const FVG_LIFE = 30; // a fair value gap not revisited within 30 bars is dropped
-const OB_LIFE = 300;  // a pending order block entry is cancelled after 300 bars
+  const OB_LIFE = 300;  // a pending order block entry is cancelled after 300 bars
   const MAJOR = 15;     // the profile range runs between major swings: 15 lower highs (higher lows) each side
   const VP_ROWS = 24;   // rows of the volume profile
 
@@ -84,30 +43,26 @@ const OB_LIFE = 300;  // a pending order block entry is cancelled after 300 bars
   }
 
   /**
-   * Smart Money Concepts, in one forward pass that only uses bars up to each index (no look-ahead):
-   *  - swing highs/lows: fractal pivots, known only once SWING bars have formed after them;
-   *  - BOS: a close beyond the last swing in the direction of the current structure (continuation);
-   *  - CHoCH: a close beyond the last swing against the current structure (reversal);
-   *  - liquidity sweep: a wick beyond the last swing that closes back inside it;
-   *  - FVG retest: price comes back into the last fair value gap (3-bar imbalance) and closes on its far side.
-   *  - order block entry: structure bias (last break) picks the side; a block on the POC of the fixed range
-   *    volume profile between the last major swing high and low (see profileRange); obFill marks the bar where its limit fills.
-   * Each swing level is used once (by a break or a sweep). Returns arrays of 'L' / 'S' / null.
+   * The order block strategy, in one forward pass that only uses bars up to each index (no look-ahead):
+   *  - trend bias: the direction of the last break of structure. A swing high/low is a fractal pivot, known only
+   *    once SWING bars have formed after it; a close beyond the last swing sets the bias (up above a high, down
+   *    below a low). A wick beyond a swing that closes back inside uses the level up without changing the bias.
+   *  - range: the last major swing high (HH) and low (LL), see profileRange; its volume profile's POC is the white line.
+   *  - order block: after the range, a candle against the bias that overlaps the POC row, followed by a bar that
+   *    closes beyond it. A limit order waits at the block's top (bottom for shorts) until price trades back to it.
+   * obFill[i] = { side, entry, target } on the bar where a limit fills. The target is the HH (longs) or LL (shorts).
    */
   function smc(bars) {
     const n = bars.length;
-    const bos = new Array(n).fill(null), choch = new Array(n).fill(null);
-    const sweep = new Array(n).fill(null), fvg = new Array(n).fill(null);
-    const obFill = new Array(n).fill(null); // { side, entry, target }: a pending order block entry filled on this bar
-    let pending = [];                       // { side, lo, hi, entry, target, born }
+    const obFill = new Array(n).fill(null);
+    let pending = [];         // { side, lo, hi, entry, target, born }
     let majHi = null, majLo = null;
-    let rng = null;                         // the current volume profile range, see profileRange
-    let hi = null, lo = null; // { price, used }
-    let trend = 0;            // 1 = bullish structure, -1 = bearish, 0 = unknown
-    let bullGap = null, bearGap = null; // { top, bottom, born }
+    let rng = null;           // the current volume profile range, see profileRange
+    let hi = null, lo = null; // minor swings { price, used }
+    let trend = 0;            // 1 = bullish bias, -1 = bearish, 0 = unknown
     for (let i = 0; i < n; i++) {
       const b = bars[i];
-      // Swing confirmed now: the pivot SWING bars back.
+      // Minor swing confirmed now: the pivot SWING bars back.
       const p = i - SWING;
       if (p >= SWING) {
         let isHi = true, isLo = true;
@@ -116,8 +71,8 @@ const OB_LIFE = 300;  // a pending order block entry is cancelled after 300 bars
           if (k < p ? bars[k].h >= bars[p].h : bars[k].h > bars[p].h) isHi = false;
           if (k < p ? bars[k].l <= bars[p].l : bars[k].l < bars[p].l) isLo = false;
         }
-        if (isHi) hi = { price: bars[p].h, used: false, idx: p };
-        if (isLo) lo = { price: bars[p].l, used: false, idx: p };
+        if (isHi) hi = { price: bars[p].h, used: false };
+        if (isLo) lo = { price: bars[p].l, used: false };
       }
       // Major swings (MAJOR bars each side) set the profile range; a new major swing makes a new range.
       const q = i - MAJOR;
@@ -132,21 +87,6 @@ const OB_LIFE = 300;  // a pending order block entry is cancelled after 300 bars
         if (ml) majLo = { price: bars[q].l, idx: q };
         if (mh || ml) { rng = profileRange(bars, majHi, majLo); pending = []; }
       }
-      // Fair value gap retest (gaps from earlier bars only).
-      if (bullGap && i - bullGap.born > FVG_LIFE) bullGap = null;
-      if (bearGap && i - bearGap.born > FVG_LIFE) bearGap = null;
-      if (bullGap && b.l <= bullGap.top) {
-        if (b.c >= bullGap.bottom) fvg[i] = 'L';
-        bullGap = null; // revisited: used, or filled through
-      }
-      if (bearGap && b.h >= bearGap.bottom) {
-        if (b.c <= bearGap.top) fvg[i] = fvg[i] ? null : 'S'; // both at once: no signal
-        bearGap = null;
-      }
-      if (i >= 2) {
-        if (b.l > bars[i - 2].h) bullGap = { top: b.l, bottom: bars[i - 2].h, born: i };
-        if (b.h < bars[i - 2].l) bearGap = { top: bars[i - 2].l, bottom: b.h, born: i };
-      }
       // Pending order block entries: a limit at the block's near edge fills when price trades back to it.
       {
         const fl = pending.filter((z) => z.side === 'L' && b.l <= z.entry);
@@ -158,7 +98,7 @@ const OB_LIFE = 300;  // a pending order block entry is cancelled after 300 bars
           && (z.side === 'L' ? b.h < z.target && b.c >= z.lo : b.l > z.target && b.c <= z.hi));
       }
       // New order block: the last candle against the bias (a down candle for longs) before a bar that closes
-      // beyond it, after the profile range ended, overlapping the POC row. Structure bias decides the side.
+      // beyond it, after the profile range ended, overlapping the POC row.
       if (rng && i >= 1 && trend !== 0) {
         const k = bars[i - 1], long = trend > 0;
         const side = long ? 'L' : 'S';
@@ -169,86 +109,29 @@ const OB_LIFE = 300;  // a pending order block entry is cancelled after 300 bars
           pending.push({ side, lo: k.l, hi: k.h, entry: long ? k.h : k.l, target: long ? rng.hh : rng.ll, born: i });
         }
       }
-      // Structure breaks and sweeps of the last swing levels.
+      // Structure: a close beyond the last swing sets the bias; a wick beyond that closes back inside uses it up.
       if (hi && !hi.used && lo && !lo.used && b.h > hi.price && b.l < lo.price) {
-        hi.used = lo.used = true; // one bar took out both sides: no structure signal from it
+        hi.used = lo.used = true; // one bar took out both sides: no bias change from it
         continue;
       }
       if (hi && !hi.used) {
-        if (b.c > hi.price) {
-          hi.used = true;
-          if (trend < 0) choch[i] = 'L'; else bos[i] = 'L';
-          trend = 1;
-        } else if (b.h > hi.price) {
-          hi.used = true;
-          sweep[i] = 'S';
-        }
+        if (b.c > hi.price) { hi.used = true; trend = 1; } else if (b.h > hi.price) hi.used = true;
       }
       if (lo && !lo.used) {
-        if (b.c < lo.price) {
-          lo.used = true;
-          if (trend > 0) choch[i] = 'S'; else bos[i] = 'S';
-          trend = -1;
-        } else if (b.l < lo.price) {
-          lo.used = true;
-          sweep[i] = sweep[i] ? null : 'L'; // swept both sides in one bar: no signal
-        }
+        if (b.c < lo.price) { lo.used = true; trend = -1; } else if (b.l < lo.price) lo.used = true;
       }
     }
-    return { bos, choch, sweep, fvg, obFill };
+    return { obFill };
   }
 
   function indicators(bars) {
-    const closes = bars.map((b) => b.c);
-    return { ema9: ema(closes, 9), ema21: ema(closes, 21), rsi14: rsi(closes, 14), smc: smc(bars) };
+    return { smc: smc(bars) };
   }
 
-  /** 'L' (long) / 'S' (short) for an entry at the close of bar i, or null. Uses bars up to i only. */
+  /** 'L' (long) / 'S' (short) for a limit entry that fills on bar i, or null. Uses bars up to i only. */
   function signal(id, bars, ind, i) {
-    const b = bars[i];
-    if (!b) return null;
-    switch (id) {
-      case 'ema': {
-        const f0 = ind.ema9[i - 1], s0 = ind.ema21[i - 1], f1 = ind.ema9[i], s1 = ind.ema21[i];
-        if (f0 == null || s0 == null) return null;
-        if (f0 <= s0 && f1 > s1) return 'L';
-        if (f0 >= s0 && f1 < s1) return 'S';
-        return null;
-      }
-      case 'breakout': {
-        const n = 20;
-        if (i < n) return null;
-        let hh = -Infinity, ll = Infinity;
-        for (let j = i - n; j < i; j++) { hh = Math.max(hh, bars[j].h); ll = Math.min(ll, bars[j].l); }
-        return b.c > hh ? 'L' : b.c < ll ? 'S' : null;
-      }
-      case 'volbreak': {
-        const n = 20;
-        if (i < n || !(b.v > 0)) return null;
-        let hh = -Infinity, ll = Infinity, vol = 0;
-        for (let j = i - n; j < i; j++) {
-          hh = Math.max(hh, bars[j].h);
-          ll = Math.min(ll, bars[j].l);
-          if (!(bars[j].v >= 0)) return null; // no volume data on this chart
-          vol += bars[j].v;
-        }
-        if (!(b.v > VOL_MULT * (vol / n))) return null;
-        return b.c > hh ? 'L' : b.c < ll ? 'S' : null;
-      }
-      case 'smc_bos': return ind.smc.bos[i];
-      case 'smc_choch': return ind.smc.choch[i];
-      case 'smc_fvg': return ind.smc.fvg[i];
-      case 'smc_sweep': return ind.smc.sweep[i];
-      case 'smc_ob': return ind.smc.obFill[i] ? ind.smc.obFill[i].side : null;
-      case 'rsi': {
-        const r0 = ind.rsi14[i - 1], r1 = ind.rsi14[i];
-        if (r0 == null) return null;
-        if (r0 < 30 && r1 >= 30) return 'L';
-        if (r0 > 70 && r1 <= 70) return 'S';
-        return null;
-      }
-    }
-    return null;
+    if (!bars[i] || id !== 'smc_ob') return null;
+    return ind.smc.obFill[i] ? ind.smc.obFill[i].side : null;
   }
 
   // ---------- trades ----------
@@ -580,7 +463,7 @@ const OB_LIFE = 300;  // a pending order block entry is cancelled after 300 bars
   }
 
   const api = {
-    SETUPS, MIN_TRADES, MIN_HALF, halves, ALPHA, Z_BEST, zFor, ema, smc, rsi, indicators, signal, levels, netReturn, fundingPeriods, simulate, levelsFor, backtest, stats, range,
+    SETUPS, MIN_TRADES, MIN_HALF, halves, ALPHA, Z_BEST, zFor, smc, indicators, signal, levels, netReturn, fundingPeriods, simulate, levelsFor, backtest, stats, range,
     verdict, bestSignal, breakEvenWinRate, tradePnl, closeTrade, summarize, VERDICT_TEXT, equityCurve, groupBy,
     followKey, resSeconds, upperTail, PriceLog, basis, spotSymbolFor,
   };
